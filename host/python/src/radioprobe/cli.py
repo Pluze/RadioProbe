@@ -1,0 +1,58 @@
+import argparse
+import json
+import sys
+
+from serial import SerialException
+from . import Device
+from .monitor import monitor
+from .advertising import decode_ad
+
+
+def main():
+    parser = argparse.ArgumentParser(description="RadioProbe USB console")
+    parser.add_argument("--port", required=True)
+    parser.add_argument("operations", nargs="+", help="operations to execute in order")
+    parser.add_argument("--tag", help="Recent connectable ble.ext tag of your own device")
+    parser.add_argument("--profile", choices=["model", "fixture"], default="model")
+    parser.add_argument("--cycles", type=int, default=1200, help="Total windows for rf.log")
+    parser.add_argument("--log", help="New JSONL file for rf.log")
+    args = parser.parse_args()
+    if "rf.log" in args.operations and (not args.log or args.cycles < 2):
+        parser.error("rf.log needs --log PATH and at least two cycles")
+    if "gatt.read" in args.operations and not args.tag:
+        parser.error("gatt.read requires --tag from a prior ble.ext scan")
+    try:
+        with Device(args.port) as board:
+            capabilities = None
+            for op in args.operations:
+                if op in ("rf.compare", "rf.log"):
+                    logging = op == "rf.log"
+                    for row in monitor(board, args.cycles if logging else 2, args.log if logging else None):
+                        print(json.dumps(row), flush=True)
+                    continue
+                if capabilities is not None and op != "system.info" and op not in capabilities:
+                    raise RuntimeError(f"Operation unavailable on this firmware: {op}")
+                params = dict(tag=args.tag, profile=args.profile) if op == "gatt.read" else {}
+                for frame in board.run(op, **params):
+                    if op == "system.info":
+                        capabilities = frame.get("capabilities")
+                        if not isinstance(capabilities, list):
+                            raise RuntimeError("Missing firmware capabilities")
+                    if op == "ble.scan" and frame.get("type") == "sample":
+                        frame["name"] = bytes.fromhex(frame["name_hex"]).decode("utf-8", "replace")
+                    if op == "ble.raw" and frame.get("type") == "sample":
+                        frame["advertising"] = decode_ad(frame["adv_hex"])
+                        frame["response"] = decode_ad(frame["rsp_hex"])
+                    if op == "ble.ext" and frame.get("type") == "sample" and frame["data_status"] == 0:
+                        frame["fields"] = decode_ad(frame["data_hex"], extended=True)
+                    if op == "gatt.read" and frame.get("type") == "sample":
+                        frame["value"] = bytes.fromhex(frame["value_hex"]).decode("utf-8", "replace")
+                    print(json.dumps(frame), flush=True)
+    except (OSError, SerialException, RuntimeError, ValueError, TimeoutError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

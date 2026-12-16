@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Presence radar · RadioProbe</title><link rel="stylesheet" href="/radar.css"><script defer src="/radar.js"></script></head>
+<body>
+<header><a href="/">◉ &nbsp;RadioProbe <span>/ Studio</span></a><span class="grow"></span>
+<output id="phase">Connecting</output><button id="toggle" disabled>Start monitor</button></header>
+<main>
+<div class="intro"><div><small>XIAO ESP32C6 &nbsp; / &nbsp; LOCAL RECEIVER</small><h1>Presence radar</h1></div>
+<div id="updated">Waiting for a complete scan</div></div>
+<div id="alert" role="alert"></div>
+<div class="metrics">
+<div>BLE in last scan<strong id="seen">—</strong></div>
+<div>Familiar<strong id="known">—</strong></div>
+<div>Unlabeled<strong id="unknown">—</strong></div>
+<div>Distinct tags · 24 h<strong id="total">—</strong></div>
+<div>Wi-Fi scan results<strong id="networks">—</strong></div>
+</div>
+<div class="columns">
+<section class="scope"><h2>Signal field <small>BLE &nbsp; / &nbsp; RSSI</small></h2>
+<canvas id="radar" width="920" height="920" aria-label="BLE signals, strongest near center. Select a dot or a row."></canvas>
+<div class="legend"><span>● Familiar</span><span>● Regular</span><span>● Repeat</span><span>● First visit</span><span>○ Fading</span></div>
+<p>Stronger near the center. Angles separate dots and do not show direction. Select a dot to inspect it.</p></section>
+<section class="roster"><h2>Signals <select id="filter" aria-label="Signal filter"><option value="all">Live + fading</option><option value="new">First visit</option><option value="regular">Regular</option><option value="repeat">Repeat</option><option value="known">Familiar</option><option value="history">History</option></select></h2>
+<input id="search" type="search" placeholder="Search Apple, iPhone, AirPods, label or tag" aria-label="Search signals" maxlength="40">
+<div class="line heading"><span>Signal</span><span>Level</span><span>Range</span><span>Last seen</span></div>
+<div id="rows"></div><p id="hints"></p><div class="controls" id="pages" hidden><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></div></section>
+<section class="detail"><h2>Signal detail <small id="state"></small></h2>
+<p id="empty">Select a signal to see its history and calibrate range.</p>
+<div id="inspect" hidden><h3 id="title"></h3><div id="kind"></div><div id="stats"></div>
+<canvas id="trace" width="680" height="160" aria-label="Received signal strength over time"></canvas>
+<small id="span"></small>
+<div class="pair"><span>Minutes heard · last 24 h</span><b id="minutes"></b></div>
+<div id="hours" aria-label="Minutes with signals by hour"></div>
+<div class="pair"><span id="hourStart"></span><span id="hourEnd"></span></div>
+<form id="edit"><label>Familiar label<input id="label" placeholder="Leave blank if unknown" maxlength="40"></label>
+<label>RSSI at 1 m<input id="ref" type="number" min="-100" max="-15" placeholder="dBm"></label>
+<button type="submit">Save</button></form>
+<p id="saved" role="status"></p><p>Optional calibration for your own device. Set its measured RSSI at one meter. Walls and transmit power can greatly distort the estimate.</p>
+<div id="pattern"></div><div id="changes"></div></div></section>
+</div>
+<div class="lower">
+<section><h2>Room activity <small>LAST HOUR</small></h2><canvas id="trend" width="820" height="220" aria-label="Peak BLE tag count per minute"></canvas>
+<p>Peak tags per minute · blank intervals have no observations.</p>
+<h2>Wi-Fi channels <small id="survey"></small></h2><div id="wifi"></div><p>Results per channel · strongest RSSI in dBm. No Wi-Fi client identities.</p></section>
+<section><h2>Recent changes <small>LOCAL TIME</small></h2><div id="events"></div></section>
+</div>
+<section id="bulletins"><h2>Reports &amp; alerts <small id="bark">Checking Bark</small></h2>
+<div class="reports">
+<div><h3>Today</h3><div id="dailyStats"></div></div>
+<div><h3>This week</h3><div id="weeklyStats"></div></div>
+<div><h3>Bark notifications</h3><div id="rules"></div>
+<label><input id="details" type="checkbox"> Request public BLE details about once a minute</label>
+<p>Uses active scans without pairing. Brand and type are estimates. Bark may include local signal numbers, estimated categories and observation times.</p>
+<p>Local time. Names and raw identifiers stay local. Allow two minutes for a baseline after startup. Tag changes without a sustained rise in strong signals are quiet. Alerts are grouped at most once every 15 minutes.</p></div>
+</div><p role="status" id="reportError"></p></section>
+<footer><div>Raw observations stay on this computer. Tags may rotate or change on restart. Counts do not identify people.
+Regular means seen in at least 60 scans over 15+ min. A lost signal means three clean missed scans. Closing this tab leaves the monitor running.</div><button id="clear" disabled>Clear history</button></footer>
+</main></body></html>

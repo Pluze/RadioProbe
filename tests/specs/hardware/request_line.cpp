@@ -1,0 +1,33 @@
+#include "RequestLine.h"
+#include "Advertisements.h"
+#include <cassert>
+#include <cstring>
+
+int main() {
+  Observations<2> capture{};
+  uint8_t addr[6] = {}, packet[62] = {1, 2, 3};
+  capture.add(addr, 0, packet, 2, 1, -72, 10);
+  capture.add(addr, 0, packet, 2, 1, -42, 20);
+  assert(capture.size == 1 && capture.items[0].count == 2);
+  assert(capture.items[0].first == 10 && capture.items[0].last == 20);
+  assert(capture.items[0].peak == -42);
+  capture.add(addr, 0, packet, 3, 0, -42, 30);
+  packet[0] = 7;
+  capture.add(addr, 0, packet, 3, 0, -52, 40);
+  capture.add(addr, 0, packet, 32, 0, -52, 50);
+  assert(capture.size == 2 && capture.dropped == 2);
+  assert(capture.items[1].data[0] == 1);
+  RequestLine line;
+  for (int i = 0; i < 255; ++i) assert(line.push('x') == RequestLine::Pending);
+  assert(line.push('\n') == RequestLine::Ready);
+  assert(std::strlen(line.data()) == 255);
+  for (int i = 0; i < 256; ++i) line.push('x');
+  assert(line.push('\n') == RequestLine::Invalid);
+  line.push(0);
+  assert(line.push('\n') == RequestLine::Invalid);
+  line.push('{');
+  line.push(-1);
+  line.push('}');
+  assert(line.push('\n') == RequestLine::Ready);
+  assert(std::strcmp(line.data(), "{}") == 0);
+}

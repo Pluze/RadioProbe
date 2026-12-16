@@ -1,0 +1,133 @@
+#include "RadioJobs.h"
+#include "RequestLine.h"
+#include <cJSON.h>
+#include <esp_app_desc.h>
+#include <driver/usb_serial_jtag.h>
+
+QueueHandle_t jobs;
+SemaphoreHandle_t output;
+std::atomic<int> active{0}, cancelled{0};
+static uint32_t boot;
+#include <driver/temperature_sensor.h>
+static temperature_sensor_handle_t dieSensor;
+
+static void initDieSensor() {
+  temperature_sensor_config_t config = TEMPERATURE_SENSOR_CONFIG_DEFAULT(0, 80);
+  if (temperature_sensor_install(&config, &dieSensor) != ESP_OK) dieSensor = nullptr;
+  if (dieSensor && temperature_sensor_enable(dieSensor) != ESP_OK) {
+    temperature_sensor_uninstall(dieSensor);
+    dieSensor = nullptr;
+  }
+}
+
+// Caller holds output until the entire frame has entered the USB driver.
+void writeFrame(int id, const char *type, const char *fields) {
+  char data[900];
+  int size = snprintf(data, sizeof(data), "{\"id\":%d,\"type\":\"%s\",%s}\n", id, type, fields);
+  if (size <= 0 || size >= sizeof(data)) return;
+  usb_serial_jtag_write_bytes(data, size, pdMS_TO_TICKS(250));
+}
+
+void emit(int id, const char *type, const char *fields) {
+  xSemaphoreTake(output, portMAX_DELAY);
+  if (strcmp(type, "sample") || cancelled != id) writeFrame(id, type, fields);
+  xSemaphoreGive(output);
+}
+
+static void dispatch(char *line) {
+  cJSON *root = cJSON_ParseWithOpts(line, nullptr, true);
+  auto idNode = cJSON_GetObjectItemCaseSensitive(root, "id");
+  auto cmd = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "op"));
+  int id = cJSON_IsNumber(idNode) ? idNode->valueint : 0;
+  if (id <= 0 || idNode->valuedouble != id || !cmd) emit(0, "error", "\"code\":\"invalid_request\"");
+  else if (!strcmp(cmd, "system.info")) {
+    char fields[680], die[16] = "null";
+    float celsius;
+    if (dieSensor && temperature_sensor_get_celsius(dieSensor,&celsius) == ESP_OK && isfinite(celsius))
+      snprintf(die,sizeof(die),"%.1f",celsius);
+    char digest[65];
+    const auto *description = esp_app_get_description();
+    for (size_t i = 0; i < 32; ++i) {
+      snprintf(digest + 2 * i, 3, "%02x", (unsigned)description->app_elf_sha256[i]);
+    }
+    snprintf(fields, sizeof(fields), "\"protocol\":1,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]", digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)millis(), die, (int)esp_reset_reason());
+    emit(id, "result", fields);
+  } else if (!strcmp(cmd, "job.cancel")) {
+    auto target = cJSON_GetObjectItemCaseSensitive(root, "job_id");
+    // Serialize the decision and acknowledgement with the worker's terminal frame.
+    xSemaphoreTake(output, portMAX_DELAY);
+    if (cJSON_IsNumber(target) && target->valueint > 0 && target->valuedouble == active.load()) {
+      cancelled = target->valueint;
+      writeFrame(id, "result", "\"requested\":true");
+    } else {
+      writeFrame(id, "error", "\"code\":\"unknown_job\"");
+    }
+    xSemaphoreGive(output);
+  } else {
+    Operation op;
+    bool known = true;
+    if (!strcmp(cmd, "wifi.scan")) op = WifiSurvey;
+    else if (!strcmp(cmd, "ble.observe")) op = BleSurvey;
+    else if (!strcmp(cmd, "ble.scan")) op = BleDetails;
+    else if (!strcmp(cmd, "ble.raw")) op = BleRaw;
+    else if (!strcmp(cmd, "ble.ext")) op = BleExt;
+    else if (!strcmp(cmd, "wifi.csi")) op = Csi;
+    else if (!strcmp(cmd, "gatt.read")) op = Gatt;
+    else if (!strcmp(cmd, "rf.energy")) op = Energy;
+    else if (!strcmp(cmd, "rf.watch")) op = Watch;
+    else if (!strcmp(cmd, "wifi.activity")) op = Activity;
+    else if (!strcmp(cmd, "wpan.frames")) op = Wpan;
+    else if (!strcmp(cmd, "ble.trend")) op = BleTrend;
+    else if (!strcmp(cmd, "sensor.start")) op = SensorStart;
+    else if (!strcmp(cmd, "sensor.stop")) op = SensorStop;
+    else known = false;
+    if (!known) emit(id, "error", "\"code\":\"unknown_op\"");
+    else if (active.load()) emit(id, "error", "\"code\":\"busy\"");
+    else {
+      Job job{id, op, {}, false};
+      if (op == Gatt) {
+        auto tag = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "tag"));
+        auto profile = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "profile"));
+        if (!tag || strlen(tag) != 12 || strspn(tag, "0123456789abcdef") != 12 ||
+            !profile || (strcmp(profile,"model") && strcmp(profile,"fixture"))) {
+          emit(id, "error", "\"code\":\"invalid_target\"");
+          cJSON_Delete(root);
+          return;
+        }
+        memcpy(job.tag, tag, 13);
+        job.fixture = !strcmp(profile, "fixture");
+      }
+      active = id; cancelled = 0;
+      emit(id, "accepted", "\"queued\":true");
+      xQueueSend(jobs, &job, portMAX_DELAY);
+    }
+  }
+  cJSON_Delete(root);
+}
+
+void setup() {
+#if ARDUINO_USB_CDC_ON_BOOT
+#error "Set USB CDC On Boot to Disabled. RadioProbe owns the native USB driver."
+#endif
+  usb_serial_jtag_driver_config_t config = {};
+  config.rx_buffer_size = 1024;
+  config.tx_buffer_size = 4096;
+  ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&config));
+  boot = esp_random();
+  initDieSensor();
+  jobs = xQueueCreate(1, sizeof(Job));
+  output = xSemaphoreCreateMutex();
+  xTaskCreate(worker, "radio", 8192, nullptr, 1, nullptr);
+}
+
+void loop() {
+  static RequestLine line;
+  uint8_t buffer[128];
+  int count = usb_serial_jtag_read_bytes(buffer, sizeof(buffer), pdMS_TO_TICKS(20));
+  for (int i = 0; i < count; ++i) {
+    auto result = line.push(buffer[i]);
+    if (result == RequestLine::Ready) dispatch(line.data());
+    if (result == RequestLine::Invalid) emit(0, "error", "\"code\":\"invalid_request\"");
+  }
+  delay(1);
+}

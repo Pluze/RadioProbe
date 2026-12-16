@@ -1,0 +1,13 @@
+artifacts/
+__pycache__/
+*.egg-info/
+.venv/
+.DS_Store
+
+/local/backups/
+
+/host/python/build/
+/host/python/dist/
+
+# Local notification credentials
+bark.key

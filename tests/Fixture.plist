@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.radioprobe.fixture</string>
+<key>CFBundleName</key><string>RadioProbe Test</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Provide a temporary read-only GATT test value for RadioProbe.</string>
+</dict></plist>

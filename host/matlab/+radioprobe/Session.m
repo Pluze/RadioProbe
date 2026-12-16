@@ -1,0 +1,86 @@
+classdef (Abstract) Session < handle
+    % Correlate one bounded request with ordered replies on a native transport.
+    methods (Abstract)
+        id = send(obj,operation,params)
+        frame = receive(obj,timeout)
+    end
+    methods
+        function frames = run(obj,operation,onSample,params)
+            % Run a bounded operation and return its ordered frames as a cell array.
+            if nargin < 3
+                onSample = [];
+            end
+            if nargin < 4
+                params = struct();
+            end
+            id = obj.send(operation,params);
+            frames = cell(1,16);
+            count = 0;
+            control = any(strcmp(operation,{'system.info','job.cancel'}));
+            expected = inf;
+            switch string(operation)
+                case {"rf.energy","rf.watch"}
+                    expected = 32;
+                case "wifi.csi"
+                    expected = 12;
+                case "wifi.activity"
+                    expected = 22;
+                case "wpan.frames"
+                    expected = 16;
+                case {"ble.observe","gatt.read"}
+                    expected = 1;
+                case {"sensor.start","sensor.stop"}
+                    expected = 0;
+            end
+            started = tic;
+            while true
+                frame = obj.receive(15-toc(started));
+                if ~isequal(frame.id,id) || ~isnumeric(frame.id)
+                    continue
+                end
+                if strcmp(frame.type,'error') || (isfield(frame,'status') && strcmp(frame.status,'error'))
+                    error("radioprobe:Operation","%s",jsonencode(frame))
+                end
+                if strcmp(frame.type,'done') && (~isfield(frame,'status') || ~strcmp(frame.status,'complete'))
+                    error("radioprobe:Incomplete","Job status: %s",frame.status)
+                end
+                if control
+                    if ~strcmp(frame.type,'result')
+                        error("radioprobe:Order","Unexpected control reply")
+                    end
+                    if strcmp(operation,'system.info') && (~isfield(frame,'protocol') || ...
+                            ~isnumeric(frame.protocol) || ~isequal(frame.protocol,1))
+                        error("radioprobe:Protocol","Unsupported RadioProbe protocol")
+                    end
+                elseif count == 0
+                    if ~strcmp(frame.type,'accepted')
+                        error("radioprobe:Order","Missing acceptance")
+                    end
+                elseif strcmp(frame.type,'sample')
+                    if ~isfield(frame,'seq') || ~isnumeric(frame.seq) || ...
+                            ~isequal(frame.seq,count-1) || count > expected
+                        error("radioprobe:Order","Invalid sample sequence")
+                    end
+                elseif strcmp(frame.type,'done')
+                    if isfinite(expected) && count-1 ~= expected
+                        error("radioprobe:Incomplete","Incomplete sample count")
+                    end
+                else
+                    error("radioprobe:Order","Invalid radio reply order")
+                end
+                if ~isempty(onSample) && strcmp(frame.type,'sample')
+                    onSample(frame);
+                end
+                count = count + 1;
+                if count > numel(frames)
+                    frames{2*numel(frames)} = [];
+                end
+                frames{count} = frame;
+                if any(strcmp(frame.type,{'result','done'}))
+                    frames = frames(1:count);
+                    return
+                end
+            end
+        end
+    end
+end

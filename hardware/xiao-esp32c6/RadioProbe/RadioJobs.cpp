@@ -1,0 +1,105 @@
+#include "RadioJobs.h"
+#include <WiFi.h>
+#include <BLEDevice.h>
+#include <BLE2902.h>
+#include <mbedtls/sha256.h>
+
+static BLECharacteristic *temperature;
+static bool advertising;
+
+static bool sensor(bool enable) {
+  if (enable == advertising) return true;
+  if (enable && !temperature) {
+    BLEServer *server = BLEDevice::createServer();
+    BLEService *service = server->createService(BLEUUID((uint16_t)0x181a));
+    temperature = service->createCharacteristic(BLEUUID((uint16_t)0x2a6e),
+      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
+    temperature->addDescriptor(new BLE2902());
+    service->start();
+
+  }
+  if (!setDemoAdvertising(enable)) return false;
+  advertising = enable;
+  return true;
+}
+
+// Use a per-boot salt so reports can be merged without publishing addresses.
+bool deviceTag(const uint8_t *address, char *tag) {
+  static uint8_t key[22];
+  static bool initialized = false;
+  if (!initialized) {
+    esp_fill_random(key, 16);
+    initialized = true;
+  }
+  memcpy(key + 16, address, 6);
+  uint8_t digest[32];
+  if (mbedtls_sha256(key, sizeof(key), digest, 0)) return false;
+
+  for (int i = 0; i < 6; ++i) snprintf(tag + i*2, 3, "%02x", (unsigned)digest[i]);
+  return true;
+}
+
+void worker(void *) {
+  bool bleReady = false;
+  int16_t hundredths = 2000;
+  for (;;) {
+    Job job;
+    if (!xQueueReceive(jobs, &job, pdMS_TO_TICKS(500))) {
+      if (advertising) {
+        hundredths = hundredths >= 2200 ? 2000 : hundredths + 10;
+        temperature->setValue((uint8_t *)&hundredths, sizeof(hundredths));
+        temperature->notify();
+      }
+      continue;
+    }
+    bool failed = false;
+    uint32_t dropped = 0;
+    const char *error = nullptr;
+    if (job.operation == Energy || job.operation == Watch || job.operation == Wpan) {
+      // The STA continues to contend for the shared RF path after scanDelete().
+      if (advertising) error = "sensor_active";
+      else if (!WiFi.mode(WIFI_OFF)) error = "wifi_release";
+      else if (job.operation == Wpan) error = wpanSurvey(job.id);
+      else error = energySurvey(job.id, job.operation == Watch);
+      failed = error != nullptr;
+    } else if (job.operation == Csi || job.operation == Activity) {
+      error = advertising ? "sensor_active" :
+        (job.operation == Csi ? csiSurvey(job.id) : activitySurvey(job.id));
+      failed = error != nullptr;
+    } else if (job.operation == WifiSurvey) {
+      WiFi.mode(WIFI_STA);
+      int count = WiFi.scanNetworks(false, false, true, 120);
+      failed = count < 0;
+      for (int i = 0; i < count && cancelled != job.id; ++i) {
+        char fields[100];
+        snprintf(fields, sizeof(fields), "\"seq\":%d,\"channel\":%d,\"rssi_dbm\":%d,\"t_ms\":%lu",
+                 i, WiFi.channel(i), WiFi.RSSI(i), millis());
+        emit(job.id, "sample", fields);
+      }
+      WiFi.scanDelete();
+    } else {
+      if (!bleReady) { BLEDevice::init("RadioProbe Demo"); installGapHandler(); bleReady = true; }
+      if (job.operation == SensorStart || job.operation == SensorStop) {
+        if (!sensor(job.operation == SensorStart)) error = "demo_control";
+      } else if (advertising && (job.operation == BleExt || job.operation == BleTrend || job.operation == Gatt)) {
+        error = "sensor_active";
+      } else {
+        error = job.operation == Gatt ? gattRead(job) : extendedScan(job, dropped);
+      }
+      failed = error != nullptr;
+    }
+    xSemaphoreTake(output, portMAX_DELAY);
+    const char *status = failed ? "error" : cancelled == job.id ? "cancelled" : "complete";
+    char fields[96];
+    if ((job.operation == BleRaw || job.operation == BleTrend || job.operation == BleExt) && !failed)
+      snprintf(fields, sizeof(fields), "\"status\":\"%s\",\"dropped\":%lu", status, (unsigned long)dropped);
+    else if (failed && error)
+      snprintf(fields, sizeof(fields), "\"status\":\"%s\",\"code\":\"%s\"", status,
+               error);
+    else
+      snprintf(fields, sizeof(fields), "\"status\":\"%s\"", status);
+    active = 0;
+    writeFrame(job.id, "done", fields);
+    xSemaphoreGive(output);
+  }
+}

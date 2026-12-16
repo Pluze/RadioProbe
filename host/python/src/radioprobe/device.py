@@ -1,0 +1,93 @@
+"""RadioProbe serial client. One Device owns one serial session."""
+import json
+import time
+
+import serial
+
+
+# Fixed-size jobs must not succeed if the last sample disappears.
+_SAMPLE_COUNTS = {
+    "rf.energy": 32, "rf.watch": 32, "wifi.csi": 12, "wifi.activity": 22,
+    "wpan.frames": 16, "ble.observe": 1, "gatt.read": 1, "sensor.start": 0, "sensor.stop": 0,
+}
+
+
+class Device:
+    def __init__(self, port):
+        self.stream = serial.Serial(port, 115200, timeout=0.25, write_timeout=2)
+        # Allow native USB CDC to settle after opening before the first write.
+        time.sleep(0.25)
+        self.stream.reset_input_buffer()
+        self.next_id = 1
+        self._partial = bytearray()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.stream.close()
+
+    def send(self, op, **params):
+        request_id = self.next_id
+        self.next_id += 1
+        frame = dict(params, op=op, id=request_id)
+        payload = json.dumps(frame, allow_nan=False).encode()
+        if len(payload) > 255:
+            raise ValueError("Request exceeds 255 bytes")
+        self.stream.write(payload + b"\n")
+        return request_id
+
+    def receive(self, timeout=12):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self._partial.extend(self.stream.read_until(b"\n", size=1024))
+            if len(self._partial) > 2048:
+                raise ValueError("oversized serial frame")
+            if self._partial.endswith(b"\n"):
+                line = bytes(self._partial)
+                self._partial.clear()
+                try:
+                    frame = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue  # Boot ROM diagnostic line.
+                if isinstance(frame, dict) and "type" in frame and "id" in frame:
+                    return frame
+        raise TimeoutError("RadioProbe response timeout")
+
+    def run(self, op, **params):
+        """Yield one bounded operation's frames. Use send/receive for multiplexing."""
+        request_id = self.send(op, **params)
+        control = op in ("system.info", "job.cancel")
+        accepted = False
+        count = 0
+        deadline = time.monotonic() + 15
+        while True:
+            frame = self.receive(deadline - time.monotonic())
+            if type(frame["id"]) is not int or frame["id"] != request_id:
+                continue
+            if frame["type"] == "error" or frame.get("status") == "error":
+                raise RuntimeError(frame)
+            if frame["type"] == "done" and frame.get("status") != "complete":
+                raise RuntimeError(frame)
+            kind = frame["type"]
+            if control:
+                if kind != "result":
+                    raise RuntimeError("Unexpected control reply")
+                if op == "system.info" and (type(frame.get("protocol")) is not int or frame["protocol"] != 1):
+                    raise RuntimeError("Unsupported RadioProbe protocol")
+            elif kind == "accepted" and not accepted:
+                accepted = True
+            elif kind == "sample" and accepted:
+                if type(frame.get("seq")) is not int or frame["seq"] != count:
+                    raise RuntimeError("Invalid sample sequence")
+                count += 1
+                if count > _SAMPLE_COUNTS.get(op, count):
+                    raise RuntimeError("Excess samples")
+            elif kind == "done" and accepted:
+                if count != _SAMPLE_COUNTS.get(op, count):
+                    raise RuntimeError("Incomplete sample count")
+            else:
+                raise RuntimeError("Invalid radio reply order")
+            yield frame
+            if frame["type"] in ("result", "done"):
+                return

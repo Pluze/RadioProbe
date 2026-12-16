@@ -1,0 +1,253 @@
+# USB protocol 1
+
+<!-- page-id: serial-protocol | type: reference | audience: driver author | summary: Implement protocol 1 operations and events. -->
+
+Use UTF-8 JSON objects with LF terminators, 115200 8N1 and one host per port.
+Host requests fit in 255 bytes before LF. Use a positive signed 32-bit integer
+id unique in the session and a case-sensitive op. Open a fresh session after a
+board reset. Serial boot diagnostics can precede the first JSON object.
+
+    {"id":1,"op":"system.info"}
+    {"id":2,"op":"wifi.scan"}
+    {"id":3,"op":"job.cancel","job_id":2}
+
+Each reply has id and type. system.info returns result with protocol, firmware,
+boot and capabilities. A radio request emits accepted, zero or more sample
+objects and one done with status complete, cancelled or error. Its request id
+is its job ID. One radio job runs at a time. Control requests can be interleaved
+by id. Errors use type error with code busy, unknown_op, unknown_job or
+invalid_request. Invalid frames without a usable id return id zero.
+Cancellation suppresses subsequent observations and completes after the current
+bounded driver call returns. A control result acknowledges the cancellation
+request. Consumers should wait for the target job's terminal frame.
+
+| Operation | Meaning |
+|---|---|
+| wifi.scan | Passive survey. One sample per scan result, with zero-based seq, channel, rssi_dbm and t_ms (32-bit board uptime at result reporting). |
+| ble.observe | Two-second passive scan. A single summary gives devices (distinct scan entries) and report time. |
+| ble.scan | Four-second active BLE scan with scan requests, no connections. One sample per scan entry. |
+| ble.raw | Three-second active scan. Group identical legacy GAP reports and retain both payloads. |
+| rf.watch | Search 16 channel centers, then monitor one for 32 windows. |
+| wifi.activity | Receive Wi-Fi frame class counts across channels 1 to 11 twice. |
+| rf.energy | 32 sequential rows of 16 channel power measurements in dBm. |
+| ble.ext | Five-second active BLE 5 extended scan with both 1M and Coded PHY requested. |
+| wifi.csi | Twelve 250 ms windows of Wi-Fi coefficient summaries, rotating channels 1, 6 and 11. |
+| gatt.read | One explicit, read-only GATT request for a recent connectable tag and profile. |
+| sensor.start | Start the RadioProbe Demo Environmental Sensing GATT service, UUID 181A, temperature 2A6E in hundredths of a degree Celsius. The demo varies the value while its worker is idle. |
+| sensor.stop | Stop advertising and pause updates. Existing clients may stay connected. |
+
+The sensor remains enabled after its start job finishes until stopped or reset.
+Host cancellation and serial disconnection do not undo previously applied state.
+
+## Host behavior
+
+Both native clients reject requests exceeding the byte limit before writing. A system.info result must declare protocol 1. A cancelled job raises an error in run; low-level receive returns the terminal frame for callers managing their own jobs. For a CLI sequence, place system.info first so a protocol mismatch stops subsequent commands.
+
+The firmware includes free_heap_bytes and min_heap_bytes in system.info. They report current free heap and the low-water mark since boot, in bytes. Compare samples after equivalent workloads and only within one boot. Earlier firmware omits these optional fields.
+
+The Python CLI validates subsequent operations against the capabilities array returned by system.info. An unavailable operation returns exit status 1 before transmission. Earlier completed results remain on standard output. A failed connection yields no measurements.
+
+The firmware reports elf_sha256 as 64 lowercase hexadecimal digits in system.info. Connected firmware acceptance compares this value with the local Arduino ELF before exercising radio jobs. This identifies the application build and does not authenticate the board or cover the bootloader.
+
+## BLE details
+
+Each ble.scan sample has zero-based seq, report uptime t_ms, rssi_dbm and
+a 12-digit hexadecimal tag derived from the address with a random per-boot
+salt. An address rotation may create a new tag. Tags do not identify people
+or determine which room a transmitter is in. name_hex contains up to 29
+bytes of the complete local name encoded in hex. The Python CLI also decodes
+it as name with UTF-8 replacement. company_id is the little-endian company
+identifier from manufacturer data. appearance is the BLE appearance code.
+Missing numeric identifiers use -1. service and service_data_uuid give the
+first advertised service UUID and first service data UUID, respectively.
+Missing strings are empty. Treat all advertised values as untrusted claims.
+
+## Lower-level observations
+
+Discover both operations in system.info before requesting them. Both use the
+same single-job, cancellation and terminal-status rules as wifi.scan.
+
+### ble.raw
+
+A three-second active legacy GAP scan requests scan responses without pairing.
+The common extended controller path reports legacy advertisements
+and scan responses separately. Each sample retains its event type and fills
+adv_hex or rsp_hex. Correlate by tag within the scan. The driver keeps up to 128 combinations in first-seen order.
+The per-boot tag uses the same salt as ble.scan. For each zero-based seq:
+
+- adv_hex and rsp_hex encode the exact advertising and response data provided
+  by GAP, each 0 to 31 bytes. They exclude link headers and CRC. A payload
+  can contain a device name or persistent identifier. Keep captures private.
+- event is the SDK esp_ble_evt_type_t value. first_ms and last_ms are callback
+  times in unsigned 32-bit board uptime. reports counts host GAP observations,
+  including repeats. peak_dbm is the strongest reported RSSI for the group.
+- done.dropped counts rejected callback reports (invalid lengths or full
+  table). This counter cannot measure over-the-air loss or controller filtering.
+  Cancellation suppresses output and may wait for the scan window to finish.
+
+The Python CLI adds advertising and response arrays. Each AD structure has a
+numeric type and hex value unless truncated. Decoded fields include short and
+complete names, UUID lists, service data UUIDs, company identifiers, appearance
+and TX power. Unknown fields retain hex. A truncated structure is marked
+malformed and parsing stops at that payload boundary.
+
+### rf.energy
+
+Each job reports 32 sequential sweeps (seq 0 through 31). The 16 power_dbm
+values in each row follow ascending IEEE 802.15.4 channels 11 through 26.
+Center frequency in MHz is 2405 + 5 * (channel - 11). Each dwell_us is
+2048 (128 symbols of 16 microseconds). t_ms marks sweep start and span_ms
+includes tuning and callback time. There is a nominal 50 ms pause between
+sweeps. A cancelled partial row is discarded. The receiver reports aggregate
+in-band energy. It cannot assign power to a device or decode a BLE connection.
+
+The job releases the Wi-Fi station, which wifi.scan reopens on demand.
+An active sensor demo is preserved and returns sensor_active. Radio setup,
+tuning, callback or teardown failures return error with a code. Discard
+incomplete runs. Neither operation captures raw I/Q or connected traffic.
+
+## BLE 5 and channel tools
+
+The wire version remains 1. Check system.info capabilities first. All three
+new jobs return sensor_active while the temperature demo is advertising.
+A busy board rejects a second job. Finish cancellation before sending another.
+
+### ble.ext
+
+Five seconds of active scanning on 1M and Coded PHY, no connections. A
+legacy-format report may arrive through this API. legacy and connectable are
+the controller event flags 0x10 and 0x01. Event bit 0x08 indicates a scan
+response. primary_phy and secondary_phy use 0 for none, 1 for 1M, 2 for 2M
+and 3 for Coded. sid is the controller advertising set identifier. data_hex
+holds one GAP report (up to 251 bytes). Only data_status 0 is complete.
+Keep incomplete fragments separate. No fragment reassembly is implied.
+
+Each of up to 96 distinct combinations of address, type, SID, PHYs, event,
+data status and payload has seq, per-boot tag, first_ms, last_ms, reports and
+peak_dbm. The terminal dropped count covers local overflow only. Local names,
+company IDs and assigned service UUIDs are claims, not authenticated device
+identities. Keep raw exports private.
+
+### wifi.csi
+
+Each sample has seq, channel, start t_ms, actual span_ms, frames, pairs,
+mean_dbm and rms. Four passes use channels 1, 6 and 11. The station listens
+without joining a network and releases Wi-Fi after the job. No Wi-Fi packet
+headers, addresses or payloads are copied into results. The CSI callback skips
+an invalid initial word when flagged. It divides each coefficient buffer into
+eight equal index ranges and accumulates squared complex magnitudes. rms is
+the square root of each group's mean squared magnitude in driver units, not
+calibrated power or a fixed subcarrier index. mean_dbm is the arithmetic mean
+of per-frame RSSI in dBm. Empty windows have zero frames, null mean and null
+bins. Wi-Fi CSI cannot attribute BLE signals to devices.
+
+### gatt.read
+
+    {"op":"gatt.read","id":7,"tag":"0123456789ab","profile":"model"}
+
+Provide a 12-character lowercase hexadecimal tag from the last complete
+ble.ext within 60 seconds, for an authorized connectable peer. New extended
+scans invalidate the previous list. A reboot changes the tag salt. There is
+no automatic peer selection. The model profile reads Device Information
+0x180A / Model Number 0x2A24. The fixture profile reads only the project
+test service 5b67a930-67be-44a5-925e-e76b3331ed01 and its characteristic
+ending ed02. No write, pairing, subscription or protected data request is
+implemented. A successful response contains one sample with seq, tag, profile,
+value_hex (1 to 64 bytes) and t_ms, then done. The client closes its connection.
+Cancellation can wait for the current bounded connection or attribute call.
+
+Invalid arguments return invalid_target. An expired, missing or ambiguous
+target returns unknown_or_expired_tag. Missing services, denied reads or link
+failures are errors, not evidence of device identity or absence.
+
+## Passive monitors
+
+Both use accepted, zero-based sample seq, board uptime t_ms at window start,
+elapsed span_ms and done. Reject sensor_active. Cancellation takes effect
+between energy readings or Wi-Fi windows. Discard incomplete jobs on failure.
+Both release their radio mode before done.
+
+### rf.watch
+
+Eight preliminary sweeps use the rf.energy channel order and dwell. Select
+the first maximum even in a quiet room. Return 32 windows on that fixed
+channel (11 through 26), each with center_mhz, search_dbm (initial maximum),
+min_dbm, peak_dbm, hits (readings at or above threshold_dbm of -75),
+samples (32) and dwell_us (2048). Search readings are excluded from hits.
+There are gaps between readings. The sample fraction is not airtime.
+Energy errors match rf.energy. The channel center is not a carrier estimate.
+
+### wifi.activity
+
+Two passes on channels 1 through 11, with 10 ms settling then 200 ms
+reception per channel. Each sample reports mgmt, ctrl, data and their sum
+frames for matching driver callbacks with zero RX error. peak_dbm is null
+when empty. Counts can include retransmissions. Only RX metadata is used.
+Errors include activity_wifi, activity_config, activity_channel and wifi_release.
+
+## Passive frame and trend surveys
+
+Both reject sensor_active. Cancel between 250 ms windows for wpan.frames,
+or request a scan stop for ble.trend. A cancelled acquisition is incomplete.
+Neither operation returns payloads or addresses.
+
+### wpan.frames
+
+Receive once on each IEEE 802.15.4 channel from 11 through 26. Each row
+has zero-based seq, channel, t_ms at window start, span_ms (nominal 250 ms),
+frames, beacon, data, ack, command, other, peak_dbm and mean_lqi. The five
+counts partition driver-reported frames by the low three frame control bits
+(0, 1, 2, 3, remaining). LQI is a unitless driver value from 0 to 255.
+Both strength and quality are null for an empty window. A zero count does
+not establish a quiet channel or rule out a network. The receiver cannot
+identify a higher-layer protocol from frame type alone. Errors include
+wpan_enable, wpan_config, wpan_receive, wpan_sleep, wpan_disable and wifi_release.
+
+### ble.trend
+
+One passive 1M scan over eight seconds. Each sample has seq, per-boot tag,
+reports, t_ms (scan start), bin_ms (1000) and eight peaks_dbm values. Each
+is the strongest report in a one-second bin or null if absent. Group by
+advertiser address, up to 96 rows. done.dropped counts omitted reports
+(including unavailable RSSI, anonymous, late or overflow). Uses the same
+controller errors as ble.ext and can return tag_failed. Rotating addresses
+can split a device across tags. Observations do not authorize a GATT read.
+
+### Host operations
+
+rf.compare and rf.log are client workflows over rf.energy and system.info.
+They are not serial op names. See the [control panel](../use/control-panel.md)
+for the shared change detection rules and [setup](../use/setup.md) for CLI use.
+
+## Health and received report timing
+
+system.info adds uptime_ms (unsigned 32-bit milliseconds, wraps), die_c
+(chip temperature in degrees Celsius, null if unavailable) and reset_reason
+(numeric ESP-IDF esp_reset_reason value). A changed boot value means the
+prior session ended. The reason alone does not prove a failure.
+
+ble.trend adds gap_ms and jitter_ms. They are the arithmetic mean and
+population standard deviation of milliseconds between successive GAP
+callbacks for the same tag within the scan. Both are null with one report.
+These include duplicates and missed advertisements. They are not the
+transmitter's configured advertising interval. Using 32-bit integer sums
+of squared gaps is safe because their sum of durations is at most 8000 ms.
+
+The local [Studio dashboard](../use/control-panel.md) uses the existing
+passive operations. Scheduled experiments and replay are host workflows.
+
+### Native client acceptance
+
+The bounded run methods accept one result for system.info or job.cancel.
+For radio jobs they require one accepted frame before any sample, contiguous
+integer sample sequence numbers starting at zero and a complete terminal
+frame. Only samples for the current request count. Status errors and
+cancellations terminate the run as failures. Control traffic interleaved
+by other request IDs belongs to the low-level caller.
+
+A successful rf.energy or rf.watch has 32 samples, wifi.activity has 22,
+wifi.csi has 12 and wpan.frames has 16. ble.observe and gatt.read have
+one sample. Sensor start and stop have none. Variable scans may return
+zero rows. Sequence validation cannot reveal a missing final sample in
+a variable scan without a count reported independently by the producer.
+A sample callback is provisional until the terminal frame passes.

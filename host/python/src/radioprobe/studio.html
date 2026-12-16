@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RadioProbe Studio</title><link rel="stylesheet" href="studio.css"><script defer src="studio.js"></script></head>
+<body>
+<header><strong><b>◉</b> RadioProbe <span>Studio</span></strong><small> XIAO ESP32-C6 &nbsp; / &nbsp; 2.4 GHz</small>
+<a class="radarLink" href="/radar">Presence radar ↗</a><output id="status">Connecting</output><button id="sound">Sound off</button></header>
+<main>
+<section class="plan">
+<div class="row"><h2>Experiment</h2><select id="preset"><option>Full survey</option><option>Continuous RF</option><option>BLE finder</option><option>CSI changes</option><option>Board health</option><option>Custom</option></select>
+<label><input type="checkbox" checked value="rf.energy"> Energy</label>
+<label><input type="checkbox" checked value="ble.trend"> BLE</label>
+<label><input type="checkbox" checked value="wifi.csi"> CSI</label>
+<label><input type="checkbox" checked value="wifi.activity"> Wi-Fi</label>
+<label><input type="checkbox" checked value="wpan.frames"> 802.15.4</label>
+<label><input type="checkbox" value="system.info"> Health</label></div>
+<div class="row"><label>Cycles <input id="cycles" type="number" min="1" max="3600" value="3"></label>
+<label>Rest (s) <input id="rest" type="number" min="0" max="3600" value="0"></label>
+<label>Trigger (dBm) <input id="threshold" type="number" min="-99" max="-10" value="-50"></label>
+<button id="start" class="primary">Start recording</button><button id="stop" disabled>Stop</button>
+<span id="phase"></span></div>
+<div id="notice" role="alert"></div></section>
+<div class="metrics" id="health"></div>
+<section>
+<div class="row"><h2>Recordings</h2><select id="files" aria-label="Recording"></select><button id="live">Latest</button>
+<button id="play">Play</button><select id="speed" aria-label="Speed"><option>0.5</option><option selected>1</option><option>4</option><option>16</option><option>64</option></select> x
+<label>View <select id="zoom"><option value="8">8 s</option><option value="30" selected>30 s</option><option value="120">2 min</option><option value="0">All</option></select></label>
+<output id="outcome"></output><button id="save" disabled>Export JSONL</button></div>
+<div class="row"><input id="seek" type="range" max="0" value="0" aria-label="Time"><output id="position"></output></div>
+</section>
+<div class="grid">
+<section class="wide"><div class="row"><h2>Energy waterfall</h2><span id="peak"></span><label>Channel <select id="channel"></select></label></div>
+<canvas id="water" height="246"></canvas>
+<div class="row"><small>2405 to 2480 MHz &nbsp; / &nbsp; 5 MHz steps</small><span class="scale">−100 ░▒▓█ −30 dBm</span><small id="hover">Select a column to inspect</small></div>
+<div class="row"><button id="period">Find period</button><button id="mark">Mark A</button><button id="compare">Compare B</button><span id="analysis">Compare two sets of 32 sweeps</span></div>
+<canvas id="line" height="105"></canvas>
+</section>
+<section><div class="row"><h2>Event timeline</h2><button id="download" disabled>Save clip</button></div>
+<small id="eventsInfo">Select a trigger to replay it</small><div id="events"></div></section>
+</div>
+<div class="grid">
+<section><h2>Interference patterns</h2><small>Last 32 visible sweeps · hit threshold −75 dBm</small>
+<div class="scroll"><table><thead><tr><th>MHz</th><th>Peak dBm</th><th>Hits</th><th>Longest</th><th>Pattern</th></tr></thead><tbody id="interference"></tbody></table></div>
+<p id="learn"></p></section>
+<section><div class="row"><h2>BLE finder</h2><select id="tag" aria-label="Your device"></select></div>
+<small>Choose your own device tag · 8 s updates · received gaps</small>
+<p id="finder"></p><canvas id="ble" height="128"></canvas>
+<div class="scroll short"><table><thead><tr><th>Tag</th><th>Reports</th><th>Gap ms</th><th>SD ms</th></tr></thead><tbody id="devices"></tbody></table></div></section>
+</div>
+<div class="grid"><section><div class="row"><h2>CSI variation</h2><select id="csiCh" aria-label="CSI channel"><option>1</option><option selected>6</option><option>11</option></select></div>
+<small>Eight RMS groups by window · experimental motion indicator</small><canvas id="csi" height="155"></canvas><p id="motion"></p>
+<small>Mixed transmitters and traffic changes can also affect this reading.</small></section>
+<section><h2>Frame counters</h2><p id="wifi"></p><canvas id="packets" height="130"></canvas><p id="wpan"></p></section></div>
+<footer>Local capture only · Sensor demo must be off · Times relative to recording start · Gaps in reception are not silence.</footer>
+</main></body></html>

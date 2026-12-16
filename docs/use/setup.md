@@ -1,0 +1,130 @@
+# Setup and first survey
+
+<!-- page-id: setup | type: task | audience: operator | summary: Build the pinned firmware and run either native host. -->
+
+## Build
+
+Use Arduino-ESP32 3.2.1. In Arduino IDE open hardware/xiao-esp32c6/RadioProbe/RadioProbe.ino,
+select XIAO_ESP32C6, USB CDC on boot disabled and Huge APP (3 MB, no OTA).
+The equivalent CLI build is:
+
+    arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C6:PartitionScheme=huge_app,CDCOnBoot=default --build-path artifacts/build hardware/xiao-esp32c6/RadioProbe
+    python3 tests/check_image.py
+
+On macOS the Arduino IDE bundles arduino-cli under
+Contents/Resources/app/lib/backend/resources. For an existing RadioProbe with the same
+partition layout, install the host client below and put the board into ROM
+download mode (hold BOOT, tap RESET, release BOOT). Close other serial clients.
+Use the guarded update from the repository root with esptool 5.x:
+
+    .venv/bin/python tests/upload.py --port PORT --esptool PATH_TO_ESPTOOL
+
+The update expects a verified 4 MiB backup in local/backups/ named
+original-<12 lowercase MAC digits>.bin with an original.sha256 checksum file.
+It checks the application digest, USB driver, backup, board identity and
+installed partition table before writing only app0. It does not initialize
+new boards or change the partition layout. Direct IDE uploads skip these checks.
+
+After the upload completes, tap RESET once with BOOT released if prompted.
+Manual download mode can persist across a USB serial reset on ESP32-C6.
+If the check times out, tap RESET and run the following without reflashing:
+
+    .venv/bin/python tests/upload.py --port PORT --verify-only
+
+The running application must return the expected ELF digest and the same boot ID across three USB sessions.
+Keep Arduino USB CDC disabled and never call Serial.end() to transfer USB
+ownership. HWCDC teardown can drive the USB data pins low.
+
+## Host demos
+
+    python3 -m venv .venv
+    .venv/bin/pip install -e host/python
+    .venv/bin/python -m serial.tools.list_ports -v
+    .venv/bin/radioprobe --port PORT system.info wifi.scan ble.observe
+    .venv/bin/python host/python/examples/survey.py PORT
+
+In MATLAB from the project root:
+
+    addpath('host/matlab','host/matlab/examples')
+    samples = survey("PORT")
+
+Replace PORT with the USB serial device. Close the first host before opening
+another. For a phone test send sensor.start, connect a BLE client to RadioProbe
+Demo and subscribe to characteristic 2A6E; issue sensor.stop when finished.
+
+## USB recovery
+
+The sketch uses the USB Serial/JTAG driver included with Arduino-ESP32. Disable USB CDC on boot so the Arduino runtime leaves that peripheral available. If the application port disappears, keep USB connected, hold BOOT, tap and release RESET, then release BOOT. Find the ROM port again, verify the board identity, and upload the validated build. After restart check system.info before running an experiment.
+
+## Detailed BLE survey
+
+Select Scan BLE details (4 s) in radioProbeGUI or run:
+
+    .venv/bin/radioprobe --port PORT system.info ble.scan
+
+This requests scan responses without pairing. The GUI sorts by signal strength
+and shows the advertised name or a temporary tag. Apple, Google and Microsoft
+labels reflect Bluetooth SIG company or service assignments, not verified models.
+The CLI includes both name bytes and decoded text. Observe BLE (2 s) remains
+passive and returns a count only.
+
+## Packet details and channel energy
+
+Use the [control panel](control-panel.md) or run:
+
+    .venv/bin/radioprobe --port PORT system.info rf.energy
+    .venv/bin/radioprobe --port PORT system.info ble.raw
+
+Capture the JSON lines only in a private destination. The command prints
+the original advertising bytes as well as the parsed fields. Check the final
+status and dropped count before interpreting a run. See the
+[wire reference](../reference/serial-protocol.md) for limits and units.
+
+## Wireless toolbox
+
+    .venv/bin/radioprobe --port PORT system.info ble.ext
+    .venv/bin/radioprobe --port PORT system.info wifi.csi
+    .venv/bin/radioprobe --port PORT --tag TAG --profile model system.info gatt.read
+
+Replace TAG with a recent connectable tag from your authorized peripheral.
+The client does not attempt a connection during a scan. See the
+[protocol](../reference/serial-protocol.md) for report and privacy limits.
+
+Run both passive monitors after stopping the sensor demo.
+
+    .venv/bin/radioprobe --port PORT system.info rf.watch wifi.activity
+
+## Trend and change detection
+
+Stop the sensor demo first.
+
+    .venv/bin/radioprobe --port PORT system.info wpan.frames ble.trend
+    .venv/bin/radioprobe --port PORT rf.compare
+    .venv/bin/radioprobe --port PORT --cycles 1200 --log artifacts/captures/session.jsonl rf.log
+
+The last two commands use complete rf.energy jobs on the host. rf.compare
+returns a baseline and a second observation. rf.log requires a new path,
+uses the first observation as its fixed baseline and defaults to 1200
+windows. Runtime depends on the board. Ctrl+C releases the port. Completed
+rows remain on disk and the current board job can take a few seconds to end.
+See [interpretation and thresholds](control-panel.md).
+
+## RadioProbe Studio
+
+Use Studio for chip telemetry and BLE gap statistics. From the
+repository root, install the updated package and run the local server.
+
+    .venv/bin/python -m pip install -e host/python
+    .venv/bin/python -m radioprobe.studio --port PORT
+
+Visit http://127.0.0.1:8765 on the host computer. On macOS, double-click
+host/python/RadioProbe.command after setup to detect one native Espressif
+USB serial port and open the page. If several are connected, specify PORT
+on the command line. The optional --listen argument changes the local port.
+Use only one serial application at a time. Stop the temperature demo first.
+
+Keep the terminal open. Closing a tab does not cancel recording. Use Stop
+to finish the present job. Ctrl+C in the terminal stops the server after
+the current job. A firmware update is not needed to restart the server.
+The dashboard is local to the computer. Anybody with local access could
+read captures, which include temporary BLE tags. Keep recordings private.
