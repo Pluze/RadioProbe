@@ -60,6 +60,8 @@ class Device:
         """Yield one bounded operation's frames. Use send/receive for multiplexing."""
         expected = _SAMPLE_COUNTS.get(op)
         budget = 15
+        if op == "wifi.sense":
+            expected, budget = 360, 100
         if op == "wifi.check":
             expected = params.get("samples")
             if type(expected) is not int or not 1 <= expected <= 240:
@@ -73,14 +75,14 @@ class Device:
             yield from self._frames(op, request_id, control, accepted, count, budget, expected,
                                     freeze_event, on_poll, stop_event)
         except (GeneratorExit, KeyboardInterrupt, TimeoutError):
-            if op in ("wifi.check", "wifi.list"):
+            if op in ("wifi.check", "wifi.list", "wifi.sense"):
                 self.send("job.cancel", job_id=request_id)
             raise
 
     def _frames(self, op, request_id, control, accepted, count, budget, expected,
                 freeze_event, on_poll, stop_event):
         deadline = time.monotonic() + budget
-        idle = min(deadline, time.monotonic()+20) if op == "wifi.check" else deadline
+        idle = min(deadline, time.monotonic()+20) if op in ("wifi.check", "wifi.sense") else deadline
         cancelling = False
         while True:
             polling = op=="sdr.ring" and accepted and count==0 and freeze_event is not None
@@ -122,7 +124,7 @@ class Device:
                 if op == "wifi.list":
                     from .connectivity import network
                     frame = network(frame)
-                if op == "wifi.check":
+                if op in ("wifi.check", "wifi.sense"):
                     idle = time.monotonic()+8
                 count += 1
                 if expected is not None and count > expected:

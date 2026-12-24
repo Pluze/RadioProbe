@@ -69,6 +69,9 @@ void worker(void *) {
       error = advertising ? "sensor_active" :
         (job.operation == Csi ? csiSurvey(job.id) : activitySurvey(job.id));
       failed = error != nullptr;
+    } else if (job.operation == FixedCsi) {
+      error = advertising ? "sensor_active" : fixedCsi(job);
+      failed = error != nullptr;
     } else if (job.operation == WifiCheck) {
       error = advertising ? "sensor_active" : checkLink(job);
       failed = error != nullptr;

@@ -58,7 +58,9 @@ with Device(sys.argv[1]) as board:
             assert x[key] is None or 0 <= x[key] <= 8000
         assert 1 <= sum(v is not None for v in x["peaks_dbm"]) <= x["reports"]
     print("Trend rows",len(trend)-2,flush=True)
-    assert {"wifi.list", "wifi.check"} <= set(info["capabilities"])
+    job = board.send("wifi.sense", ssid_hex="00")
+    assert board.receive() == {"id":job,"type":"error","code":"invalid_target"}
+    assert {"wifi.list", "wifi.check", "wifi.sense"} <= set(info["capabilities"])
     for row in list(board.run("wifi.list"))[1:-1]:
         assert len(bytes.fromhex(row["ssid_hex"])) <= 32 and "bssid" not in row
         assert row["open"] == (row["auth_mode"] == 0)

@@ -33,6 +33,7 @@ request. Consumers should wait for the target job's terminal frame.
 | wifi.activity | Receive Wi-Fi frame class counts across channels 1 to 11 twice. |
 | rf.energy | 32 sequential rows of 16 channel power measurements in dBm. |
 | ble.ext | Five-second active BLE 5 extended scan with both 1M and Coded PHY requested. |
+| wifi.sense | 360 fixed-link CSI windows at nominal 200 ms intervals. |
 | wifi.csi | Twelve 250 ms windows of Wi-Fi coefficient summaries, rotating channels 1, 6 and 11. |
 | gatt.read | One explicit, read-only GATT request for a recent connectable tag and profile. |
 | sdr.ring | Roll a raw IQ buffer and return one window. |
@@ -134,6 +135,33 @@ data status and payload has seq, per-boot tag, first_ms, last_ms, reports and
 peak_dbm. The terminal dropped count covers local overflow only. Local names,
 company IDs and assigned service UUIDs are claims, not authenticated device
 identities. Keep raw exports private.
+
+### wifi.sense
+
+    {"id":26,"op":"wifi.sense","ssid_hex":"4c6162"}
+
+Explicit, passive, single-job operation. Use the same SSID encoding as
+wifi.check. No association or authentication occurs. After passive discovery,
+pin the strongest visible match by transmitter address and channel in RAM.
+Learn the most frequent PHY and coefficient length for about two seconds
+(up to 16 combinations). Only matching packets contribute. A name cannot
+establish ownership. The sensor demo must be off.
+
+The host allows 100 seconds for 360 ordered samples. Each contains zero-based
+seq, channel, driver phy code, coefficient buffer length in bytes (`bytes`),
+window start t_ms, span_ms, accepted frames, rejected count (different
+format or above 512 per window from this source), first accepted sample_ms,
+mean rssi_dbm truncated toward zero and rms. Timestamps wrap at 2^32 ms.
+The first four bytes are always skipped. Each of 32 equal-index groups
+reports RMS complex magnitude over all remaining pairs in that group and
+all accepted frames, in driver units. Empty windows retain null sample_ms,
+rssi_dbm and rms. No identifiers, headers, payloads or phase are emitted.
+
+Cancellation is checked after the scan, during learning and between short
+waits. The worker disables reception and releases Wi-Fi before completion.
+Errors include invalid_target, ap_missing, no_csi, scan_failed, csi_config,
+capture_stalled and wifi_release. Retry only after terminal status or USB
+recovery. A sparse but complete capture is distinct from a transport fault.
 
 ### wifi.csi
 
@@ -253,7 +281,7 @@ cancellations terminate the run as failures. Control traffic interleaved
 by other request IDs belongs to the low-level caller.
 
 A successful rf.energy or rf.watch has 32 samples, wifi.activity has 22,
-wifi.csi has 12 and wpan.frames has 16. ble.observe and gatt.read have
+wifi.sense has 360, wifi.csi has 12 and wpan.frames has 16. ble.observe and gatt.read have
 one sample. Sensor start and stop have none. Variable scans may return
 zero rows. Sequence validation cannot reveal a missing final sample in
 a variable scan without a count reported independently by the producer.

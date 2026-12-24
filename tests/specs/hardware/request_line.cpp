@@ -1,10 +1,20 @@
 #include "RequestLine.h"
+#include "CsiBins.h"
 #include "LinkTarget.h"
 #include "Advertisements.h"
 #include <cassert>
 #include <cstring>
 
 int main() {
+  int8_t raw[2048] = {127, 127, 127, 127, 3, -4};
+  uint32_t bins[32];
+  assert(!binPower(raw, 66, bins) && !binPower(raw, 69, bins));
+  assert(binPower(raw, 68, bins) && bins[0] == 25 && bins[31] == 0);
+  memset(raw, 128, sizeof(raw));
+  assert(binPower(raw, sizeof(raw), bins));
+  unsigned sum = 0;
+  for (unsigned v : bins) sum += v;
+  assert(sum == 1022 * 32768 && bins[31] == 32 * 32768);
   LinkTarget target{};
   assert(!target.parse(nullptr, 1) && !target.parse("", 1));
   assert(!target.parse("00", 1) && !target.parse("6z", 1) && !target.parse("6", 1));

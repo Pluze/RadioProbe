@@ -162,5 +162,9 @@
   {"id":24,"type":"result","protocol":1},
   {"id":25,"type":"accepted"},
   {"id":25,"type":"sample","seq":0,"channel":6,"rssi_dbm":-53,"t_ms":6000,"ssid_hex":"4c61620a22","auth_mode":0,"open":true},
-  {"id":25,"type":"done","status":"complete"}
+  {"id":25,"type":"done","status":"complete"},
+  {"id":26,"type":"accepted"},
+  {"id":26,"type":"sample","seq":0,"channel":6,"phy":1,"bytes":128,"t_ms":7100,"span_ms":201,"frames":0,"rejected":2,"sample_ms":null,"rms":null,"rssi_dbm":null},
+  {"id":26,"type":"done","status":"complete"},
+  {"id":27,"type":"result","protocol":1}
 ]
