@@ -60,6 +60,7 @@ function draw(b,replay){
     if(sig!==signature){reset();signature=sig;}
     clearPrefix();
     frame=b;
+    resetLTE();
     $("centerTone").disabled=!b.quality?.tone;
     frame.replayed=replay;
     if($("enableDSP").checked&&$("origin").value==="burst")clearDSP("New burst · select Analyze once");
@@ -195,7 +196,7 @@ function workspace(id){
     put("mode",sim?"SIMULATION":id==="air"?"BLE · MANUAL":hardware?"USB · IQ RECEIVER":"SYNTHETIC DEMO");
     $("mode").className=sim||id==="air"||!hardware?"demo":"";
     $("quality").hidden=true;
-    $("centerTone").disabled=true;reset();frame=null;$("csv").disabled=$("save").disabled=true;
+    resetLTE();$("centerTone").disabled=true;reset();frame=null;$("csv").disabled=$("save").disabled=true;
     for(const k of ["peak","level","floor","duration","fps","clock","spacing","mid","left","right","decoded","errors"])put(k,"—");
     $("cloud").hidden=true;
     status("Ready");
@@ -811,3 +812,47 @@ $("saveCP").onclick=()=>exportAnalysis("pattern",prefixRows);
 $("saveSlow").onclick=()=>exportAnalysis("events",eventRows);
 
 disableDSP();
+
+let lteRevision=0;
+function resetLTE(){
+    ++lteRevision;
+    put("lteResult","Ready");
+}
+async function inspectLTE(kind,file){
+    const token=++lteRevision;
+    try{
+        let body="{}",label="Synthetic · no RF",headers={};
+        if(kind==="burst"){
+            if(!frame)throw Error("Capture or replay a burst first");
+            body=Uint8Array.from(atob(frame.archive),c=>c.charCodeAt(0));
+            headers["X-Offset-Hz"]=String(numberField("lteOffset")*1000);
+            label=frame.source+" · "+frame.timestamp;
+        }else if(kind==="file"){
+            if(!file || file.size>160000)throw Error("Use a centered CF32 file up to 160000 bytes");
+            body=file;label="External IQ · "+file.name;
+        }
+        put("lteResult","Searching…");
+        const res=await fetch(kind==="burst"?"/lte":"/lte-"+kind,{method:"POST",body,headers,signal:AbortSignal.timeout(15000)});
+        const r=await res.json();
+        if(token!==lteRevision)return;
+        if(!res.ok)throw Error(r.error||"Analysis failed");
+        const parts=[label];
+        if(r.status==="too_short")parts.push("Too short for PSS. Try 16 MS/s · 16380 pairs.");
+        else if(r.status==="no_sync")parts.push("No reliable PSS in this window");
+        else{
+            parts.push("PSS "+r.nid2+" at "+r.time_us+" μs","Residual "+r.residual_hz+" Hz","PSS score "+r.pss_score);
+            if(r.status==="candidate")parts.push(r.duplex+" · PCI candidate "+r.pci,"SSS score "+r.sss_score,
+                "SSS subframe "+r.sss_subframe,r.repeated?"Repeated at 5 ms":"Single observation");
+            else parts.push("PSS only · no reliable PCI");
+        }
+        put("lteResult",parts.join(" · "));
+    }catch(e){if(token===lteRevision)put("lteResult",e.message);}
+}
+$("lteOffset").oninput=resetLTE;
+$("lteBurst").onclick=()=>inspectLTE("burst");
+$("lteDemo").onclick=()=>inspectLTE("demo");
+$("lteImport").onclick=()=>$("lteFile").click();
+$("lteFile").onchange=()=>{
+    const f=$("lteFile").files[0];$("lteFile").value="";
+    if(f)inspectLTE("file",f);
+};

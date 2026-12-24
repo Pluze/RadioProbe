@@ -93,6 +93,20 @@ class Lab(BaseHTTPRequestHandler):
             raw = self.rfile.read(size)
             if len(raw) != size:
                 raise ValueError("Incomplete request")
+            if self.path in ("/lte","/lte-file","/lte-demo"):
+                from .lte import inspect, example
+                if self.path == "/lte-demo":
+                    return self.reply(inspect(example()))
+                if self.path == "/lte-file":
+                    if len(raw)%8:
+                        raise ValueError("Expected complex float32 little-endian pairs")
+                    return self.reply(inspect(np.frombuffer(raw,dtype="<c8")))
+                try:
+                    burst = replay(raw)
+                except (ValueError, TypeError, KeyError, OverflowError, OSError, tarfile.TarError, RecursionError, IndexError):
+                    return self.reply({"error":"Expected a RadioProbe burst.sigmf recording"},400)
+                offset = float(self.headers.get("X-Offset-Hz","0"))
+                return self.reply(inspect(burst.iq,burst.rate*1000000,offset))
             stats = {}
             if self.path=="/stream" and studio and size<=256:
                 cfg = json.loads(raw)

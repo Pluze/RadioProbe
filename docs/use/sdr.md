@@ -230,3 +230,25 @@ mixing/resampling and phase refinement in main/cal.c. RadioProbe uses an
 independent portable C6 packer, browser FIR processing and a reference-free
 single-tone estimator. It does not link ChipCell code or require S31
 BitScrambler, private DMA APIs, cellular transmission or a test SIM.
+
+## LTE downlink in SDR Lab
+
+Enable DSP and open LTE downlink. Synthetic test generates PCI 137 with a
+3.2 kHz carrier error and two TDD synchronization pairs 5 ms apart. It uses
+no radio. Open 1.92 MS/s IQ accepts a contiguous, carrier-centered recording
+of 128 to 20,000 interleaved little-endian float32 I/Q pairs without a header.
+Prefer 10 ms (19,200 pairs). Inspect last burst instead uses the current RP
+capture. Enter the target frequency minus the capture center in kHz.
+
+The host mixes and resamples to 1.92 MS/s, searches three PSS roots with
+coarse and fine frequency correction, then compares both SSS half-frames
+for normal cyclic prefix FDD and TDD. See [TS 36.211 section 6.11](https://www.etsi.org/deliver/etsi_ts/136200_136299/136211/09.00.00_60/ts_136211v090000p.pdf).
+PSS alone gives timing and a group member. A consistent SSS gives a PCI
+candidate (0–503). Repetition checks the opposite half-frame 5 ms later.
+Scores measure correlation. A PCI can be reused. There is no PBCH validation,
+subscriber decoding or transmission.
+
+The integrated C6 channel selector spans 2412–2462 MHz. Sample rate alone
+cannot establish RF passband coverage. At 16 MS/s even 16,380 pairs cover
+only 1.024 ms. A missed peak is inconclusive. Never concatenate disconnected
+bursts to check repetition. Use a suitably tuned receiver for live LTE IQ.
