@@ -298,8 +298,10 @@ function render(){
     const history=index===-1?data:data.slice(0,index);
     const last=kind=>history.findLast(r=>r.kind===kind);
     const info=last("health");
+    const heap=n=>Number.isFinite(n)?(n/1024).toFixed(1)+" KiB":null;
     const fields=[["Firmware",info?.firmware],["Chip",info?.die_c!=null?info.die_c+" °C":null],
-        ["Free heap",info?Math.round(info.free_heap_bytes/1024)+" KiB":null],["Uptime",info?seconds(info.uptime_ms):null],
+        ["Free heap",heap(info?.free_heap_bytes)],["Largest block",heap(info?.largest_block_bytes)],
+        ["Minimum free",heap(info?.min_heap_bytes)],["Uptime",info?seconds(info.uptime_ms):null],
         ["Boot ID",info?.boot],["Reset code",info?.reset_reason]];
     $("health").replaceChildren(...fields.map(([key,val])=>{
         const el=document.createElement("span"), title=document.createElement("small");

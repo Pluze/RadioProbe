@@ -1,36 +1,24 @@
 #include "RadioJobs.h"
+#include "BleStorage.h"
 #include <BLEDevice.h>
 
 namespace {
-struct Report {
-  uint8_t addr[6], type, sid, primary, secondary, status, len;
-  uint16_t event;
-  int8_t peak;
-  uint32_t count, first, last;
-  uint8_t data[251];
-};
-Report records[96];
+BleStorage storage;
+PeerList peers;
 size_t used;
 uint32_t lost, finished;
-bool valid, extended, trend;
-struct Trend {
-  uint8_t addr[6];
-  int8_t peak[8];
-  unsigned reports;
-  uint32_t first, last, sumSquares;
-};
-Trend trends[96];
+bool valid;
 unsigned trendCount;
 uint32_t trendStart, omitted;
 
-void observeTrend(const esp_ble_gap_ext_adv_report_t &r) {
+void observeTrend(TrendReports &trends, const esp_ble_gap_ext_adv_report_t &r) {
   uint32_t now = millis();
   unsigned bin = (now-trendStart)/1000;
   if (bin >= 8 || r.rssi == 127 || r.addr_type == 0xff) { ++omitted; return; }
   unsigned i = 0;
   while (i < trendCount && memcmp(trends[i].addr,r.addr,6)) ++i;
-  if (i == 96) { ++omitted; return; }
-  Trend &t = trends[i];
+  if (i == trends.size()) { ++omitted; return; }
+  auto &t = trends[i];
   if (i == trendCount) {
     ++trendCount;
     memcpy(t.addr,r.addr,6);
@@ -48,7 +36,7 @@ void observeTrend(const esp_ble_gap_ext_adv_report_t &r) {
 
 const char *emitTrends(int id) {
   for (unsigned i=0; i<trendCount && cancelled != id; ++i) {
-    const Trend &t = trends[i];
+    const auto &t = std::get<TrendReports>(storage)[i];
     char tag[13], bins[64]={}, fields[320], mean[16]="null", jitter[16]="null";
     if (t.reports > 1) {
       double avg = (double)(t.last - t.first)/(t.reports-1);
@@ -74,9 +62,9 @@ std::atomic<int> demoAck{-1};
 enum Phase { Idle, Configuring, Ready, Starting, Running, Stopped, Failed };
 std::atomic<Phase> phase{Idle};
 
-void collect(const esp_ble_gap_ext_adv_report_t &r) {
+void collect(ExtendedReports &records, const esp_ble_gap_ext_adv_report_t &r) {
   uint32_t now = millis();
-  if (r.adv_data_len > sizeof(r.adv_data)) { ++lost; return; }
+  if (r.adv_data_len > sizeof(records[0].data) || r.adv_data_len > sizeof(r.adv_data)) { ++lost; return; }
   for (size_t i = 0; i < used; ++i) {
     auto &p = records[i];
     if (p.sid != r.sid || p.type != r.addr_type || p.event != r.event_type ||
@@ -88,7 +76,7 @@ void collect(const esp_ble_gap_ext_adv_report_t &r) {
     if (p.peak < r.rssi) p.peak = r.rssi;
     return;
   }
-  if (used == 96) { ++lost; return; }
+  if (used == records.size()) { ++lost; return; }
   auto &p = records[used++];
   memcpy(p.addr, r.addr, 6);
   p.type = r.addr_type;
@@ -126,9 +114,10 @@ void extendedEvent(esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
   else if (e == ESP_GAP_BLE_EXT_ADV_REPORT_EVT && phase == Running)
   {
     const auto &r = p->ext_adv_report.params;
-    if (trend) observeTrend(r);
-    else if (extended) collect(r);
-    else recordLegacy(r.addr, r.event_type, r.adv_data, r.adv_data_len, r.rssi);
+    if (auto *trends = std::get_if<TrendReports>(&storage)) observeTrend(*trends, r);
+    else if (auto *records = std::get_if<ExtendedReports>(&storage)) collect(*records, r);
+    else if (auto *legacy = std::get_if<LegacyReports>(&storage))
+      recordLegacy(*legacy, r.addr, r.event_type, r.adv_data, r.adv_data_len, r.rssi);
   }
   else if (e == ESP_GAP_BLE_SCAN_TIMEOUT_EVT && phase == Running)
     phase = Stopped;
@@ -167,13 +156,18 @@ bool setDemoAdvertising(bool enable) {
 
 const char *extendedScan(const Job &job, uint32_t &dropped) {
   int id = job.id;
-  trend = job.operation == BleTrend;
-  if (trend) trendCount = omitted = 0;
-  extended = job.operation == BleExt;
-  if (extended) {
+  const bool trend = job.operation == BleTrend;
+  const bool extended = job.operation == BleExt;
+  if (trend) {
+    storage.emplace<TrendReports>();
+    trendCount = omitted = 0;
+  } else if (extended) {
+    storage.emplace<ExtendedReports>();
     valid = false;
-    used = lost = 0;
-  } else if (!trend) beginLegacy();
+    peers.size = used = lost = 0;
+  } else {
+    storage.emplace<LegacyReports>();
+  }
   const uint32_t duration = trend ? 800 : extended ? 500 : job.operation == BleSurvey ? 200 : job.operation == BleDetails ? 400 : 300;
   auto *scan = BLEDevice::getScan();
   phase = Configuring;
@@ -205,7 +199,9 @@ const char *extendedScan(const Job &job, uint32_t &dropped) {
   phase = Idle;
   if (!ok) return "ext_stop";
   if (trend) { dropped = omitted; return emitTrends(id); }
-  if (!extended) return legacyResults(job,dropped) ? nullptr : "legacy_report";
+  if (!extended)
+    return legacyResults(job, dropped, std::get<LegacyReports>(storage)) ? nullptr : "legacy_report";
+  const auto &records = std::get<ExtendedReports>(storage);
   dropped = lost;
   for (size_t i = 0; i < used && cancelled != id; ++i) {
     auto &p = records[i];
@@ -220,6 +216,7 @@ const char *extendedScan(const Job &job, uint32_t &dropped) {
       p.event & 1 ? "true" : "false", p.primary, p.secondary, p.sid, p.status,
       (unsigned long)p.count, (unsigned long)p.first, (unsigned long)p.last, p.peak, data);
     if (n < 0 || n >= sizeof(fields)) return "ext_length";
+    peers.remember(p);
     emit(id, "sample", fields);
   }
   finished = millis();
@@ -231,10 +228,10 @@ const char *extendedScan(const Job &job, uint32_t &dropped) {
 bool resolvePeer(const char *tag, uint8_t *addr, uint8_t &type) {
   if (!valid || millis() - finished > 60000) return false;
   bool found = false;
-  for (size_t i = 0; i < used; ++i) {
-    auto &p = records[i];
+  for (size_t i = 0; i < peers.size; ++i) {
+    const auto &p = peers.entries[i];
     char candidate[13];
-    if (!(p.event & 1) || p.type > 1 || !deviceTag(p.addr, candidate) || strcmp(tag, candidate)) continue;
+    if (!deviceTag(p.addr, candidate) || strcmp(tag, candidate)) continue;
     if (found && (memcmp(addr, p.addr, 6) || type != p.type)) return false;
     memcpy(addr, p.addr, 6);
     type = p.type;

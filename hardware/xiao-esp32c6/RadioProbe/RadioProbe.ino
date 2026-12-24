@@ -50,7 +50,10 @@ static void dispatch(char *line) {
     for (size_t i = 0; i < 32; ++i) {
       snprintf(digest + 2 * i, 3, "%02x", (unsigned)description->app_elf_sha256[i]);
     }
-    snprintf(fields, sizeof(fields), "\"protocol\":1,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"wifi.path\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"wifi.sense\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]", digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)millis(), die, (int)esp_reset_reason());
+    snprintf(fields, sizeof(fields), "\"protocol\":1,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"largest_block_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"wifi.path\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"wifi.sense\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]",
+      digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(),
+      (unsigned long)ESP.getMinFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(),
+      (unsigned long)millis(), die, (int)esp_reset_reason());
     emit(id, "result", fields);
   } else if (!strcmp(cmd, "sdr.freeze")) {
     auto target = cJSON_GetObjectItemCaseSensitive(root,"job_id");

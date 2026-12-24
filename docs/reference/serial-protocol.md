@@ -52,7 +52,11 @@ Host cancellation and serial disconnection do not undo previously applied state.
 
 Both native clients reject requests exceeding the byte limit before writing. A system.info result must declare protocol 1. A cancelled job raises an error in run; low-level receive returns the terminal frame for callers managing their own jobs. For a CLI sequence, place system.info first so a protocol mismatch stops subsequent commands.
 
-The firmware includes free_heap_bytes and min_heap_bytes in system.info. They report current free heap and the low-water mark since boot, in bytes. Compare samples after equivalent workloads and only within one boot. Earlier firmware omits these optional fields.
+The optional system.info fields free_heap_bytes, min_heap_bytes and
+largest_block_bytes report current free internal heap, the low-water mark
+since boot and the largest currently allocatable internal block in bytes.
+Read them between jobs in the same boot after both stacks have warmed up.
+Older images may omit fields. Missing values are unknown.
 
 The Python CLI validates subsequent operations against the capabilities array returned by system.info. An unavailable operation returns exit status 1 before transmission. Earlier completed results remain on standard output. A failed connection yields no measurements.
 
@@ -349,6 +353,12 @@ driver), `auth_mode` (nonnegative SDK authentication code) and `open`
 (true for mode zero) to each anonymous survey sample. Neither survey
 reports BSSIDs. Match bytes, since decoded text can be lossy.
 Names do not authenticate an access point.
+
+Both surveys discard their scan rows and switch the station off before
+sending done, including after cancellation or a failed scan. Cancellation
+waits for the bounded driver call to return. A station shutdown failure
+reports done with status error and code wifi_release. A completed empty
+survey or zero BLE observations is a valid measurement.
 
 ## Independent Wi-Fi check
 

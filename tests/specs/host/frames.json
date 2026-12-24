@@ -174,5 +174,5 @@
   {"id":28,"type":"done","status":"complete"},
   {"id":29,"type":"accepted"},
   {"id":29,"type":"done","status":"complete"},
-  {"id":30,"type":"result","protocol":1}
+  {"id":30,"type":"result","protocol":1,"free_heap_bytes":49152,"min_heap_bytes":12288,"largest_block_bytes":32768}
 ]
