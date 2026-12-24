@@ -147,6 +147,19 @@ class PlaygroundTests(TestCase):
         with self.assertRaises(ValueError):
             unified_capture(board,2442,16,1024,10)
 
+    def test_health_fields_are_optional_and_scoped(self):
+        from tempfile import TemporaryDirectory
+        from radioprobe.recording import Studio
+        from radioprobe.playground import transact
+        with TemporaryDirectory() as folder, patch("radioprobe.Device") as device:
+            studio = Studio("offline", folder)
+            board = device.return_value.__enter__.return_value
+            info = dict(firmware="0.1", boot=1, capabilities=[], die_c=None)
+            for extra in ({}, dict(free_heap_bytes=49152, largest_block_bytes=32768, min_heap_bytes=0)):
+                board.run.return_value = [dict(info, **extra, unrelated=42)]
+                self.assertEqual(transact(studio, "system.info", ()), dict(info, **extra))
+                self.assertFalse(studio.radio)
+
     def test_ownership_released_after_failure(self):
         from tempfile import TemporaryDirectory
         from radioprobe.recording import Studio

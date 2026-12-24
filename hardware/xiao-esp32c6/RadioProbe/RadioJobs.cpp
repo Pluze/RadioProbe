@@ -59,7 +59,6 @@ void worker(void *) {
       error = advertising ? "sensor_active" : (job.operation == IQ ? iqBurst(job) : iqStream(job));
       failed = error != nullptr;
     } else if (job.operation == Energy || job.operation == Watch || job.operation == Wpan) {
-      // The STA continues to contend for the shared RF path after scanDelete().
       if (advertising) error = "sensor_active";
       else if (!WiFi.mode(WIFI_OFF)) error = "wifi_release";
       else if (job.operation == Wpan) error = wpanSurvey(job.id);
@@ -103,6 +102,12 @@ void worker(void *) {
         emit(job.id, "sample", fields);
       }
       WiFi.scanDelete();
+      // Deleting scan rows leaves the station running. Finish the handoff
+      // before reporting completion, including on cancellation or failure.
+      if (!WiFi.mode(WIFI_OFF)) {
+        error = "wifi_release";
+        failed = true;
+      }
     } else {
       if (!bleReady) { BLEDevice::init("RadioProbe Demo"); installGapHandler(); bleReady = true; }
       if (job.operation == SensorBurst) {

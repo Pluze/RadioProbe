@@ -8,6 +8,7 @@ from radioprobe.sdr import integrated_stream, unified_capture
 with Device(sys.argv[1]) as board:
     info, = board.run("system.info")
     assert info["protocol"] == 1
+    assert 0 < info["largest_block_bytes"] <= info["free_heap_bytes"]
     elf = Path(__file__).resolve().parents[3] / "artifacts/build/RadioProbe.ino.elf"
     if len(sys.argv)>2:
         elf = Path(sys.argv[2])
@@ -109,10 +110,23 @@ with Device(sys.argv[1]) as board:
         assert len(x["rms"]) == 8 and (x["frames"] == 0) == (x["mean_dbm"] is None)
         assert all(v is None or 0 <= v <= 182 for v in x["rms"])
     print("Extended reports and CSI windows",len(ext)-2, sum(x["frames"] for x in csi),flush=True)
-    for op in ["rf.energy", "ble.raw", "wifi.scan", "rf.energy"]:
-        if op == "wifi.scan":
-            assert list(board.run(op))[-1]["status"] == "complete"
-            continue
+    # Both stacks are warm. CSI left the station off. A completed or
+    # cancelled survey must return to the same idle memory budget before BLE.
+    idle, = board.run("system.info")
+    for op in ("wifi.scan", "wifi.list"):
+        assert list(board.run(op))[-1]["status"] == "complete"
+        after, = board.run("system.info")
+        assert after["free_heap_bytes"] >= idle["free_heap_bytes"] - 8192
+        job = board.send(op)
+        assert board.receive()["type"] == "accepted"
+        cancel = board.send("job.cancel", job_id=job)
+        assert board.receive() == {"id": cancel, "type": "result", "requested": True}
+        assert board.receive() == {"id": job, "type": "done", "status": "cancelled"}
+        after, = board.run("system.info")
+        assert after["free_heap_bytes"] >= idle["free_heap_bytes"] - 8192
+        assert after["boot"] == idle["boot"]
+        assert list(board.run("ble.observe"))[-1]["status"] == "complete"
+    for op in ["rf.energy", "ble.raw", "rf.energy"]:
         output = list(board.run(op))
         assert output[0]["type"] == "accepted" and output[-1]["status"] == "complete"
         samples = output[1:-1]

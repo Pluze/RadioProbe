@@ -174,7 +174,7 @@ fetch("/mode").then(r=>r.json()).then(mode=>{
     hardware=mode.hardware;integrated=mode.integrated;
     for(const id of ["nav","air","check","ringPanel"])$(id).hidden=!integrated;
     if(integrated){$("mhz").min=2412;$("mhz").max=2462;$("mhz").step=5;}
-    put("mode",hardware?"USB · DISCONNECTED":"SYNTHETIC DEMO");
+    put("mode",hardware?"USB · IQ RECEIVER":"SYNTHETIC DEMO");
     lock(false);
     if(!hardware)capture(false);
 }).catch(e=>status(e.message,true));
@@ -189,7 +189,7 @@ function workspace(id){
     $("ringPanel").hidden=!integrated||sim;
     put("ringInfo","");
     $("armed").checked=false;$("send").disabled=true;
-    put("mode",sim?"SIMULATION":id==="air"?"BLE · MANUAL":hardware?"USB · READY":"SYNTHETIC DEMO");
+    put("mode",sim?"SIMULATION":id==="air"?"BLE · MANUAL":hardware?"USB · IQ RECEIVER":"SYNTHETIC DEMO");
     $("mode").className=sim||id==="air"||!hardware?"demo":"";
     $("quality").hidden=true;
     reset();frame=null;$("csv").disabled=$("save").disabled=true;
@@ -206,10 +206,15 @@ $("format").onchange=()=>{
 };
 $("check").onclick=async()=>{
     lock(true);
+    put("board","Checking board…");
     try{
         const b=await post("/board","{}");
-        put("board","Firmware "+b.firmware+" · "+b.capabilities.length+" capabilities · "+Math.round(b.free_heap_bytes/1024)+" KiB free · "+b.die_c+" °C · Boot "+b.boot);
-    }catch(e){put("board",e.message);}
+        const heap=(n,label)=>Number.isFinite(n)?(n/1024).toFixed(1)+" KiB "+label:null;
+        put("board",["Last check · Firmware "+b.firmware,b.capabilities.length+" capabilities",
+            heap(b.free_heap_bytes,"free"),heap(b.largest_block_bytes,"largest block"),
+            heap(b.min_heap_bytes,"minimum free"),Number.isFinite(b.die_c)?b.die_c+" °C":null,
+            "Boot "+b.boot].filter(Boolean).join(" · "));
+    }catch(e){put("board","Check failed · "+e.message);}
     finally{lock(false);}
 };
 $("armed").onchange=()=>{$("send").disabled=!$("armed").checked;};

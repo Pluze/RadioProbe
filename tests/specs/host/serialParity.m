@@ -63,7 +63,7 @@ catch err
     assert(strcmp(err.identifier,'radioprobe:Incomplete'),err.message)
 end
 info = board.run("system.info");
-assert(info{1}.protocol == 1)
+assert(info{1}.protocol == 1 && info{1}.largest_block_bytes == 32768)
 synthetic = [{struct('type','accepted')},repmat(energy(2),1,32),{struct('status','complete')}];
 for i = 1:32
     synthetic{i+1}.seq = i-1;

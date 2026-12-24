@@ -1,14 +1,9 @@
 #include "RadioJobs.h"
-#include "Advertisements.h"
+#include "BleStorage.h"
 #include <BLEDevice.h>
 
-static Observations<128> reports;
-
-void beginLegacy() {
-  reports.size = reports.dropped = 0;
-}
-
-void recordLegacy(const uint8_t *addr, uint8_t event, const uint8_t *data, uint8_t len, int rssi) {
+void recordLegacy(LegacyReports &reports, const uint8_t *addr, uint8_t event,
+                  const uint8_t *data, uint8_t len, int rssi) {
   // Extended HCI reports carry scan responses separately. Preserve boundaries.
   if (!(event & 16)) return;
   bool rsp = event & 8;
@@ -62,7 +57,7 @@ struct Details {
   }
 };
 
-bool legacyResults(const Job &job, uint32_t &dropped) {
+bool legacyResults(const Job &job, uint32_t &dropped, const LegacyReports &reports) {
   int id = job.id;
   if (job.operation != BleRaw) {
     bool seen[128] = {};

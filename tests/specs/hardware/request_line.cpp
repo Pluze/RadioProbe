@@ -2,7 +2,7 @@
 #include "CsiBins.h"
 #include "LinkTarget.h"
 #include "GatewayEcho.h"
-#include "Advertisements.h"
+#include "BleStorage.h"
 #include <cassert>
 #include <cstring>
 
@@ -64,6 +64,32 @@ int main() {
   capture.add(addr, 0, packet, 32, 0, -52, 50);
   assert(capture.size == 2 && capture.dropped == 2);
   assert(capture.items[1].data[0] == 1);
+  // The largest scan plus a compact peer lookup must fit together.
+  static_assert(sizeof(BleStorage) + sizeof(PeerList) <= sizeof(ExtendedReports) + 1024);
+  BleStorage storage;
+  PeerList eligible;
+  auto &legacy = std::get<LegacyReports>(storage);
+  legacy.add(addr, 0, packet, 3, 0, -40, 1);
+  legacy.add(addr, 0, packet, 32, 0, -40, 2);
+  assert(legacy.size == 1 && legacy.dropped == 1);
+  auto &extended = storage.emplace<ExtendedReports>();
+  assert(!std::get_if<LegacyReports>(&storage));
+  auto &report = extended[0];
+  eligible.remember(report);
+  report.event = 1;
+  report.type = 2;
+  eligible.remember(report);
+  assert(eligible.size == 0);
+  report.type = 1;
+  report.addr[0] = 42;
+  eligible.remember(report);
+  report.type = 0;
+  for (size_t i = 0; i < extended.size(); ++i) eligible.remember(report);
+  assert(eligible.size == extended.size() && eligible.entries[1].type == 0);
+  storage.emplace<TrendReports>()[0].addr[0] = 9;
+  auto &next = storage.emplace<LegacyReports>();
+  assert(next.size == 0 && next.dropped == 0);
+  assert(eligible.entries[0].addr[0] == 42 && eligible.entries[0].type == 1);
   RequestLine line;
   for (int i = 0; i < 255; ++i) assert(line.push('x') == RequestLine::Pending);
   assert(line.push('\n') == RequestLine::Ready);

@@ -88,7 +88,9 @@ def transact(studio, operation, options):
             elif operation=="sensor.burst":
                 result = dict(status=board.timed_sensor(studio.cancel_radio))
             elif operation=="system.info":
-                return {k:info[k] for k in ("firmware","boot","free_heap_bytes","capabilities","die_c")}
+                fields = ("firmware", "boot", "capabilities", "die_c", "free_heap_bytes",
+                          "min_heap_bytes", "largest_block_bytes")
+                return {key: info[key] for key in fields if key in info}
             else:
                 raise ValueError("Invalid experiment")
             after, = board.run("system.info")

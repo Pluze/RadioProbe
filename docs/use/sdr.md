@@ -19,6 +19,11 @@ before selecting another experiment. Stop a running monitor on the radar
 page first. Restart monitoring there after use. The endpoints are loopback
 only. Do not open another serial program on the same device.
 
+Check board and the Studio health panel show free heap, largest allocatable
+block and minimum free heap in KiB when available. Compare the same job
+sequence after warm-up with an unchanged boot ID. The minimum records an
+earlier low even after the job releases memory.
+
 The integrated receiver supports centers 2412 through 2462 MHz in 5 MHz
 steps. Each capture uses 16, 40 or 80 MS/s and ten-bit signed components.
 Selecting eight bits discards the two low bits on the host. Save spectrum
