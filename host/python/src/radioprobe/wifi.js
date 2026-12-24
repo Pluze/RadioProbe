@@ -34,6 +34,13 @@ function show(result) {
     const runs = result.summary.recovered_runs || [];
     if (counts.both_failed) byId("summary").textContent +=
         " · Shared failure runs with recovery and prior success "+runs.length;
+    for (const run of runs) {
+        const line = document.createElement("p");
+        line.textContent = run.first_utc.slice(11,19)+" UTC · "+run.rounds+
+            " shared failure rounds · "+run.partial_edges+" partial edge rounds · both paths back by "+
+            run.recovery_utc.slice(11,19)+" UTC";
+        byId("rows").append(line);
+    }
     const gateway = result.summary.gateway;
     if (gateway) byId("summary").textContent += " · Gateway replies "+gateway.reply+
         " · No reply "+gateway.no_reply+" · Unavailable "+gateway.unavailable;
@@ -54,12 +61,21 @@ function showSense(s) {
     const rate = s.breathing_bpm == null ? "No reliable estimate" :
         s.breathing_bpm + " cycles/min · breathing candidate only";
     byId("summary").textContent = s.motion.replaceAll("_"," ")+" · "+rate;
-    for (const text of [
+    const lines = [
         "Signal check · "+s.reason.replaceAll("_"," "),
         "Channel "+s.channel+" · "+s.usable+" / "+s.windows+" usable windows",
         s.frames+" accepted frames · "+s.rejected+" excluded · "+(s.duration_ms/1000).toFixed(1)+" s",
-        "Quiet does not establish that the room is empty. Periodicity cannot identify a person."
-    ]) {
+        "Longest sampling gap · "+s.max_gap_ms+" ms"
+    ];
+    if (s.tested_groups) lines.push("Peak agreement · "+s.supporting_groups+" of "+s.tested_groups+" groups");
+    if (s.half_rates) lines.push("First and second half · "+s.half_rates.join(" / ")+" cycles/min");
+    if (s.motion_intervals?.length) {
+        const seconds = ms => (ms/1000).toFixed(1);
+        lines.push("Possible motion from capture start · "+s.motion_intervals.map(
+            run=>seconds(run.start_ms)+"–"+seconds(run.end_ms)+" s").join(", "));
+    }
+    lines.push("Quiet does not establish that the room is empty. Periodicity cannot identify a person.");
+    for (const text of lines) {
         const p = document.createElement("p");
         p.textContent = text;
         byId("rows").append(p);

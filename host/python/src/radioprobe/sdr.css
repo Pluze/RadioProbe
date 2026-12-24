@@ -56,3 +56,8 @@ nav a{color:var(--teal);margin-right:12px;text-decoration:none}
 #structure,#slowBox{border-top:1px solid var(--line);margin-top:16px}
 #cpInfo,#slowInfo{overflow-wrap:anywhere}
 @media(max-width:650px){#cpTrace,#slowTrace{height:104px}}
+
+#quality{margin:12px 0;color:var(--muted);font-size:13px;gap:6px 18px}
+#quality[hidden]{display:none}
+#qualityState{color:var(--teal)}
+#qualityState.warn{color:var(--amber)}

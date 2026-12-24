@@ -169,6 +169,9 @@ separately. Echo can be filtered. The probe and computer may use different
 gateways. A `both_failed` round can occur when one path never worked.
 The summary also lists `recovered_runs`, consecutive shared TCP failures
 with a fully successful round on each side and no gap over five seconds.
+One partial round can occur at each edge when the destinations recover
+at slightly different times. These edge rounds are counted separately.
+An unpaired round or a failure limited to one path breaks the comparison.
 These are observed start times and recovery bounds, without a causal claim.
 
 For MATLAB, open the port with one client at a time. To add the gateway
@@ -212,11 +215,19 @@ A MATLAB session can read them with the following calls.
 
 Python and Studio normalize each window by mean magnitude, interpolate
 short gaps on the board clock and compare shape changes with a robust
-baseline. Three large changes in five windows suggest motion. Quiet cannot
+baseline. Three large changes in five windows suggest motion. The
+`motion_intervals` list bounds clusters of large changes in milliseconds
+from capture start. A null list means the motion test could not run.
+`max_gap_ms` includes the gaps at the edges of the capture. Quiet cannot
 establish absence. Poor coverage, an unstable baseline or a transient can
 prevent a breathing estimate. A candidate in cycles per minute requires a
 shared peak from 0.12 to 0.50 Hz across coefficient groups and agreement
-between the two halves. A null value means no reliable estimate. Mechanical
+between the two halves. For this test each group is scaled to its baseline
+and the median relative gain is removed before interpolation. This keeps
+one oscillating group from imprinting its period on otherwise steady groups.
+The result shows how many groups supported the peak. At least four and
+at least 20 percent must support it. Accepted estimates include the rates
+from both halves for comparison. A null rate means no reliable estimate. Mechanical
 vibration can produce a similar peak. These experimental signals cannot
 identify a person or support medical decisions.
 

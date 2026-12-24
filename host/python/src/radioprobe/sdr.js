@@ -20,11 +20,18 @@ function grid(id,labels){
     g.clearRect(0,0,c.width,c.height);
     g.fillStyle="#203444";
     for(let j=1;j<10;j++)g.fillRect(j*c.width/10,0,1,c.height);
-    g.font="14px monospace";
+    // The plot keeps its native sample grid. Size the labels in CSS pixels
+    // even when a narrow viewport stretches the canvas nonuniformly.
+    const sx=c.width/(c.clientWidth||c.width), sy=c.height/(c.clientHeight||c.height);
     labels.forEach((v,j)=>{
         const y=j*(c.height-1)/(labels.length-1);
         g.fillStyle="#203444";g.fillRect(0,y,c.width,1);
-        g.fillStyle="#b6cfe0";g.fillText(v,4,Math.min(c.height-4,y+14));
+        g.save();
+        g.scale(sx,sy);
+        g.font="11px monospace";
+        g.fillStyle="#b6cfe0";
+        g.fillText(v,4,Math.min(c.height/sy-4,y/sy+12));
+        g.restore();
     });
 }
 function trace(id,values,ink,min,max){
@@ -32,6 +39,19 @@ function trace(id,values,ink,min,max){
     g.beginPath();g.strokeStyle=ink;g.lineWidth=1.8;
     values.forEach((v,j)=>g.lineTo(j*c.width/values.length,c.height*(max-v)/(max-min)));
     g.stroke();
+}
+function showQuality(b){
+    const q=b.quality;
+    const warnings=[];
+    if(q.flat.length)warnings.push(q.flat.join(" and ")+" constant");
+    if(q.near_full_scale)warnings.push(q.near_full_scale+" / "+b.count+" near full scale");
+    put("qualityState",warnings.join(" · ")||"I and Q vary · no near-limit samples");
+    $("qualityState").className=warnings.length?"warn":"";
+    const fmt=x=>x==null?"—":x.toFixed(1);
+    put("iqLevels","AC RMS "+fmt(q.ac_rms_dbfs)+" dBFS · DC "+fmt(q.dc_dbfs)+
+        " dBFS · crest "+fmt(q.crest_db)+" dB");
+    put("bandwidth",q.span99_khz==null?"No AC spectrum":"99% power span "+fmt(q.span99_khz)+" kHz");
+    $("quality").hidden=false;
 }
 function draw(b,replay){
     const sig=[replay,b.source,b.mhz,b.rate,b.count,b.bits].join("/");
@@ -60,6 +80,7 @@ function draw(b,replay){
     put("errors",link.wave?((link.total?link.errors+" / "+link.total+" bit errors · ":"")+link.clipped+" clipped samples"):"");
     put("mode",(replay?"REPLAY / ":"")+(b.source==="Synthetic"?"SYNTHETIC DEMO":b.source+" · USB IQ"));
     $("mode").className=b.source==="Synthetic"?"demo":"";
+    showQuality(b);
     put("clock",b.timestamp);put("peak",b.peak?.toFixed(5)??"—");
     put("level",b.level.toFixed(1));put("floor",b.floor.toFixed(1));
     put("duration",(b.count/b.rate).toFixed(2));
@@ -170,6 +191,7 @@ function workspace(id){
     $("armed").checked=false;$("send").disabled=true;
     put("mode",sim?"SIMULATION":id==="air"?"BLE · MANUAL":hardware?"USB · READY":"SYNTHETIC DEMO");
     $("mode").className=sim||id==="air"||!hardware?"demo":"";
+    $("quality").hidden=true;
     reset();frame=null;$("csv").disabled=$("save").disabled=true;
     for(const k of ["peak","level","floor","duration","fps","clock","spacing","mid","left","right","decoded","errors"])put(k,"—");
     $("cloud").hidden=true;
@@ -274,7 +296,8 @@ $("stream").onclick=async()=>{
         const s=await post("/stream",JSON.stringify(cfg));
         streamData=s;clearSlow();
         put("streamInfo",s.mhz+" MHz · "+s.count.toLocaleString()+" readings · "+s.rate+" S/s · gaps "+
-            s.minimum+"–"+s.maximum+" μs · "+s.irregular+" outside ±10% · "+s.saturated+" at least 410 μs (integration limit). First 100 ms below.");
+            s.minimum+"–"+s.maximum+" μs · "+s.irregular+" outside ±10% · longest regular run "+s.longest_regular+
+            " intervals · "+s.saturated+" at least 410 μs (integration limit). First 100 ms below.");
         $("timed").hidden=false;
         grid("timed",["I","","Q"]);
         const g=$("timed").getContext("2d");

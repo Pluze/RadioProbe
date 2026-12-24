@@ -47,24 +47,32 @@ def gateway_fields(frame):
 
 
 def recovered_runs(rounds):
-    """Report shared failures only with observed good rounds on both sides."""
+    """Bound full failures with success, allowing one partially connected edge."""
     result = []
-    previous = start = last = None
-    for row in rounds:
-        if previous and not 0 < (datetime.fromisoformat(row["utc"]) -
-                                datetime.fromisoformat(previous["utc"])).total_seconds() <= 5:
-            previous = start = None
-        if row["outcome"] == "both_failed" and previous:
-            if previous["outcome"] == "ok":
-                start = row
-            last = row
-        elif row["outcome"] == "ok" and start:
-            result.append(dict(first_utc=start["utc"], last_utc=last["utc"],
-                               rounds=last["seq"] - start["seq"] + 1, recovery_utc=row["utc"]))
-            start = None
-        else:
-            start = None
-        previous = row
+    first = None
+    for i, row in enumerate(rounds):
+        if row["outcome"] == "both_failed":
+            if first is None:
+                first = i
+            continue
+        if first is None:
+            continue
+        start, first = first, None
+        before = start - 1
+        if before >= 0 and rounds[before]["outcome"] == "partial":
+            before -= 1
+        after = i + int(row["outcome"] == "partial")
+        if (before < 0 or after >= len(rounds) or rounds[before]["outcome"] != "ok"
+                or rounds[after]["outcome"] != "ok"):
+            continue
+        window = rounds[before:after+1]
+        times = [datetime.fromisoformat(x["utc"]) for x in window]
+        if any(b["seq"] != a["seq"]+1 or not 0 < (times[j+1]-times[j]).total_seconds() <= 5
+               for j, (a, b) in enumerate(zip(window, window[1:]))):
+            continue
+        result.append(dict(prior_utc=window[0]["utc"], first_utc=rounds[start]["utc"],
+                           last_utc=rounds[i-1]["utc"], rounds=i-start,
+                           partial_edges=len(window)-(i-start)-2, recovery_utc=window[-1]["utc"]))
     return result
 
 

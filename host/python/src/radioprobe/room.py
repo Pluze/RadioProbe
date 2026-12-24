@@ -9,7 +9,25 @@ CREATE TABLE IF NOT EXISTS room_minutes(
  minute INTEGER PRIMARY KEY, day TEXT, hour INTEGER, scans INTEGER,
  heard INTEGER, strong INTEGER, eligible INTEGER, weak INTEGER);
 CREATE INDEX IF NOT EXISTS room_day ON room_minutes(day,hour);
+CREATE TABLE IF NOT EXISTS room_coverage(
+ minute INTEGER PRIMARY KEY, dropped INTEGER NOT NULL);
 """
+
+# Older archives may have outlived their raw scans. A missing row means
+# unknown coverage until all of the original scan counters can be read.
+WITH_COVERAGE = "SELECT m.*,q.dropped FROM room_minutes m LEFT JOIN room_coverage q USING(minute) "
+
+
+def coverage(db, start, end):
+    db.execute("""INSERT OR IGNORE INTO room_coverage
+        SELECT m.minute,sum(s.dropped) FROM scans s
+        JOIN room_minutes m ON m.minute=s.at/60
+        WHERE s.at>=? AND s.at<? GROUP BY m.minute
+        HAVING count(*)=m.scans AND count(s.dropped)=m.scans""", (start*60,end*60))
+
+
+def usable(row):
+    return row["scans"] >= 3 and row["dropped"] == 0
 
 
 def archive(db, at):
@@ -29,6 +47,7 @@ def archive(db, at):
           cast(strftime('%H',m*60,'unixepoch','localtime') AS INTEGER),
           scans,heard,coalesce(strong,0),coalesce(eligible,0),coalesce(weak,0)
         FROM runs LEFT JOIN bands ON minute=m""",(start*60,end*60,start,end))
+    coverage(db, start, end)
 
 
 def cycle(starts):
@@ -64,7 +83,7 @@ def cycles(db, period, finish):
 
 def reference(rows, minute, day, hour):
     # Exclude the two minutes under evaluation and partial sampling.
-    prior = [r for r in rows if r["minute"]<minute-1 and r["scans"]>=3]
+    prior = [r for r in rows if r["minute"]<minute-1 and usable(r)]
     same = [r for r in prior if r["day"]<day and r["hour"]==hour]
     days = defaultdict(int)
     for r in same:
@@ -91,7 +110,7 @@ def episodes(rows,first):
     result = []
     for row in rows:
         day,h,m = row["day"],row["hour"],row["minute"]
-        if day>=first and row["scans"]>=3 and m-1 in recent and samples[m-1]["day"]>=first:
+        if day>=first and usable(row) and m-1 in recent and samples[m-1]["day"]>=first:
             if (day,h) not in history:
                 history[day,h] = reference(
                     [x for x in by_hour[h] if x["day"]<day],m,day,h)
@@ -104,7 +123,7 @@ def episodes(rows,first):
                     result[-1]["end"]=m
                 else:
                     result.append(dict(start=m-1,end=m,limit=ref["limit"]))
-        if row["scans"]>=3:
+        if usable(row):
             samples[m]=row
             recent[m]=row["eligible"]/row["scans"]
         by_hour[h].append(row)
@@ -115,7 +134,7 @@ def assess(db, first, end, finish):
     if not finish:
         return {}
     day,hour = datetime.fromtimestamp(finish).strftime("%Y-%m-%d %H").split()
-    rows = db.execute("SELECT * FROM room_minutes WHERE day<? ORDER BY minute",(end,)).fetchall()
+    rows = db.execute(WITH_COVERAGE + "WHERE day<? AND minute<? ORDER BY minute",(end,finish//60)).fetchall()
     current = [r for r in rows if first<=r["day"]<=day]
     buckets = defaultdict(list)
     for r in current:
@@ -128,10 +147,14 @@ def assess(db, first, end, finish):
     # Compare the last completed minute with its own hour, including at midnight.
     stamp = datetime.fromtimestamp((finish//60-1)*60)
     ref = reference(rows,finish//60-1,stamp.date().isoformat(),stamp.hour)
-    tail = [r for r in current if finish//60-2<=r["minute"]<finish//60 and r["scans"]>=3]
+    tail = [r for r in current if finish//60-2<=r["minute"]<finish//60 and usable(r)]
     recent = min((r["eligible"]/r["scans"] for r in tail),default=0) if len(tail)==2 else None
     rises = episodes(rows,first)
-    return dict(rises=len(rises),latest=rises[-1]["start"]*60 if rises else None,hours=hours,baseline=ref,recent=round(recent,2) if recent is not None else None,
+    quality = dict(observed=len(current), usable=sum(usable(r) for r in current),
+                   unknown=sum(r["dropped"] is None for r in current),
+                   incomplete=sum(bool(r["dropped"]) for r in current),
+                   sparse=sum(r["dropped"] == 0 and r["scans"] < 3 for r in current))
+    return dict(quality=quality,rises=len(rises),latest=rises[-1]["start"]*60 if rises else None,hours=hours,baseline=ref,recent=round(recent,2) if recent is not None else None,
                 elevated=bool(ref and recent is not None and recent>ref["limit"]),
                 cycles=cycles(db,(first,end),finish),at=finish)
 
@@ -170,7 +193,7 @@ def alerts(db,at):
     if not pending:
         return [],""
     now = datetime.fromtimestamp(at)
-    rows = db.execute("SELECT * FROM room_minutes WHERE hour=? OR minute>=?",
+    rows = db.execute(WITH_COVERAGE + "WHERE hour=? OR minute>=?",
                       (now.hour,at//60-32)).fetchall()
     ref = reference(rows,at//60-1,now.date().isoformat(),now.hour)
     if not ref:

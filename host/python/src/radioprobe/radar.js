@@ -149,6 +149,10 @@ function hours(levels, now){
 }
 function render(){
     const d=data, r=d.recent[0], s=d.selected[0];
+    const sample=d.sampling;
+    put("sampling",sample?.scans?sample.scans+" scans · "+sample.partial+" with omissions · "+
+        sample.gaps+" gaps over 35 s"+(sample.gaps?" · longest "+sample.longest_gap_s+" s":""):
+        "No observations in the last hour");
     put("phase",d.busy?"Studio recording":d.phase);
     put("alert",d.error || (d.active && r && d.now-r.at>35 ? "Waiting for fresh data. Last scan is stale." : ""));
     put("toggle",d.active?"Stop monitor":"Start monitor");
@@ -291,6 +295,10 @@ function cycleText(c,now){
 }
 function insights(r){
     const room=r.today.room||{}, ref=room.baseline, rows=room.hours||[];
+    const quality=room.quality;
+    put("roomQuality",quality?.observed?quality.usable+" of "+quality.observed+
+        " observed minutes usable · "+quality.incomplete+" with omissions · "+
+        quality.sparse+" sparse · "+quality.unknown+" unverified":"Waiting for a complete minute");
     put("asOf",room.at?"Through "+date(room.at):"Awaiting observations");
     const max=Math.max(1,...rows.map(h=>h.heard));
     $("mix").replaceChildren(...rows.map(h=>{
@@ -308,7 +316,7 @@ function insights(r){
         return line;
     }));
     const base=$("baseline");
-    base.replaceChildren(node("b",room.recent==null?"Waiting for two sampled minutes":
+    base.replaceChildren(node("b",room.recent==null?"Waiting for two usable minutes":
         !ref?.minutes?"Learning baseline":room.elevated?"Sustained rise":"Within usual range",room.elevated?"new":"known"));
     if(ref?.minutes)base.append(pair(ref.days?ref.days+" prior days · same hour":"Previous 30 min",ref.minutes+" min sampled"),
         pair("Typical / upper reference",ref.usual+" / "+ref.limit));

@@ -110,6 +110,7 @@
 <div>Median bin · dBFS<strong id="floor">—</strong></div><div>RF time · &micro;s<strong id="duration">—</strong></div>
 <div>Bursts / s<strong id="fps">—</strong></div></div>
 <section><div class="row"><h2>Spectrum <small id="spacing"></small></h2><label><input type="checkbox" id="hold" checked> Peak hold</label><small id="cursor"></small><button id="csv" disabled>Save spectrum</button><button id="reset">Reset traces</button></div>
+<div id="quality" class="row" hidden><b id="qualityState"></b><span id="iqLevels"></span><span id="bandwidth"></span></div>
 <canvas id="fft" width="1200" height="248" aria-label="Hann spectrum in dBFS"></canvas>
 <div class="axis"><span id="left"></span><span id="mid"></span><span id="right"></span></div>
 <div class="row"><h2>Waterfall <small>NEWEST FIRST · ONE ROW PER BURST</small></h2><span class="key">−100 <i></i> 0 dBFS</span></div>

@@ -23,6 +23,21 @@ The integrated receiver supports centers 2412 through 2462 MHz in 5 MHz
 steps. Each capture uses 16, 40 or 80 MS/s and ten-bit signed components.
 Selecting eight bits discards the two low bits on the host. Save spectrum
 exports pooled frequency intervals and maxima. Save burst exports IQ.
+Check the burst quality row before interpreting a peak. It reports
+constant I or Q components and counts pairs where either magnitude is
+within one code of full scale. A near-limit value alone cannot establish
+clipping. DC is the magnitude of the raw complex mean. AC RMS and crest
+factor use the full burst after mean removal, before windowing. Zero
+amplitude has no finite dB value and displays a dash.
+
+The 99% power span covers full-resolution Hann spectrum bins from the
+0.5th to the 99.5th percentile of cumulative power, including both end
+bins. It includes noise and gaps between signals and depends on tuning,
+sample rate and capture length. It does not measure channel utilization.
+Live, synthetic and replayed bursts use the same calculation. Timed
+estimator results also show the longest consecutive run of intervals
+within 10 percent of the nominal 250 microseconds.
+
 In a separate MATLAB session after releasing USB, use the native reader.
 
     addpath('host/matlab')
