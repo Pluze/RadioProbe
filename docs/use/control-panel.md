@@ -7,6 +7,10 @@ the project root run `addpath('host/matlab'); radioProbeGUI` in MATLAB.
 If multiple devices are attached, pass the exact serial port to radioProbeGUI.
 Confirm the displayed firmware and protocol version.
 
+At 560 by 420 pixels, the panel groups controls above the results and keeps
+the first measurement rows in view. Scroll down in smaller windows. At 790
+by 600 pixels or larger, controls move beside the results and plots.
+
 Scan Wi-Fi to see one row per result, with channel, RSSI in dBm, and the
 board's report time in milliseconds. BLE observation returns the number of
 distinct entries seen during a two-second passive scan. Start the temperature
