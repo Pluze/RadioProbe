@@ -5,7 +5,9 @@ import time
 
 
 def _connect(target, deadline):
-    time.sleep(max(0, deadline-time.monotonic()))
+    # Bound timer coalescing on background workers without busy waiting.
+    while (remaining := deadline-time.monotonic()) > 0:
+        time.sleep(remaining * .7 if remaining > .04 else min(.005, remaining))
     start = time.monotonic()
     try:
         with socket.create_connection((target, 443), timeout=0.45):
@@ -39,9 +41,14 @@ def watch(board, ssid_hex, samples=240, *, stop_event=None):
                            for ip in ("1.1.1.1", "8.8.8.8")]
             host = [f.result() for f in last]
             skew = [round((t-start)*1000) for t, _ in host]
-            aligned = len(host)==2 and max(map(abs, skew)) <= 100
+            raw = [v for _, v in host]
+            reason = ("calibration" if not frame["seq"] else
+                      "missed_deadline" if len(host) != 2 else
+                      "skew" if max(map(abs, skew)) > 100 else
+                      "unavailable" if None in raw else "paired")
             yield dict(frame, epoch=epoch, boot=info["boot"], skew_ms=skew,
-                       host_ms=[v for _, v in host] if aligned else None)
+                       host_raw_ms=raw, pairing=reason,
+                       host_ms=raw if reason == "paired" else None)
 
 
 def summarize(rows, origin, period=309, window=20):

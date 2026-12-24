@@ -235,3 +235,22 @@ class ArpContract(unittest.TestCase):
         self.assertEqual(result["phase"]["inside"],dict(samples=3,failed=2))
         self.assertEqual(result["arp"]["joint_failure"],dict(reply=0,timeout=3,missing=1))
         self.assertEqual([e["observed_onset"] for e in result["segments"]],[True,False,False])
+
+    def test_watch_retain_late_host(self):
+        from radioprobe.pathwatch import watch
+        class Probe:
+            def run(self, op, **kwargs):
+                if op == "system.info":
+                    yield dict(path_arp_hz=1, boot=1)
+                    return
+                for i in range(3):
+                    yield dict(type="sample", seq=i, round_ms=400)
+        def connect(ip, deadline):
+            return deadline + (0.14 if deadline < 2 else 0.001), 12
+        with patch("radioprobe.pathwatch._connect", connect), patch(
+                "radioprobe.pathwatch.time.monotonic", side_effect=[.4,1.4,2.4]):
+            rows = list(watch(Probe(), "41", 3))
+        self.assertEqual([r["pairing"] for r in rows], ["calibration","skew","paired"])
+        self.assertIsNone(rows[1]["host_ms"])
+        self.assertEqual(rows[1]["host_raw_ms"],[12,12])
+        self.assertEqual(rows[2]["host_ms"],[12,12])
