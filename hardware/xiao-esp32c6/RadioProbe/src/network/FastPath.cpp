@@ -1,6 +1,6 @@
 #include "../core/RadioJobs.h"
 #include "GatewayEcho.h"
-#include "ArpReply.h"
+#include "LinkEvidence.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_netif.h>
@@ -11,6 +11,7 @@
 
 namespace {
 ArpPeer peer;
+LinkEvidence evidence;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 uint32_t started;
 int reply = -2;
@@ -29,11 +30,12 @@ void observeReply(void *data, wifi_promiscuous_pkt_type_t kind) {
   }
   if (kind != WIFI_PKT_DATA) return;
   auto *pkt = static_cast<wifi_promiscuous_pkt_t *>(data);
-  if (pkt->rx_ctrl.rx_state || pkt->rx_ctrl.sig_len < 64) return;
+  if (pkt->rx_ctrl.rx_state || pkt->rx_ctrl.sig_len < 36) return;
   portENTER_CRITICAL(&lock);
+  evidence.group(peer,pkt->payload,pkt->rx_ctrl.sig_len-4);
   if (reply == -1 && peer.matches(pkt->payload, pkt->rx_ctrl.sig_len-4)) {
     uint32_t elapsed = millis()-started;
-    if (elapsed < 400) reply = elapsed;
+    if (elapsed < 400) { reply = elapsed; evidence.matched(pkt->payload); }
   }
   portEXIT_CRITICAL(&lock);
 }
@@ -106,7 +108,7 @@ const char *fastPath(const Job &job, const uint8_t *ap, int channel) {
       esp_wifi_get_mac(WIFI_IF_STA,target.mac)!=ESP_OK) return "gateway_unavailable";
   memcpy(target.ap,ap,6);
   portENTER_CRITICAL(&lock);
-  peer=target; beacons=0;
+  peer=target; beacons=0; evidence=LinkEvidence{};
   portEXIT_CRITICAL(&lock);
   wifi_promiscuous_filter_t filter{WIFI_PROMIS_FILTER_MASK_DATA | WIFI_PROMIS_FILTER_MASK_MGMT};
   if (esp_wifi_set_promiscuous_filter(&filter)!=ESP_OK ||
@@ -127,6 +129,7 @@ const char *fastPath(const Job &job, const uint8_t *ap, int channel) {
     if (int32_t(next-begin)<=0) next=begin+1000;
     portENTER_CRITICAL(&lock);
     unsigned count=beacons; beacons=0;
+    LinkCounts prev=evidence.counts; evidence.counts=LinkCounts{};
     started=begin; reply=-1;
     portEXIT_CRITICAL(&lock);
     Lease lease;
@@ -138,22 +141,26 @@ const char *fastPath(const Job &job, const uint8_t *ap, int channel) {
     uint32_t span=millis()-t;
     while (millis()-begin<400 && cancelled!=job.id) delay(2);
     portENTER_CRITICAL(&lock);
+    unsigned changes=evidence.changes; int kind=evidence.virtualKind;
     int arp=reply; reply=-2;
     portEXIT_CRITICAL(&lock);
     if (cancelled==job.id) break;
     if (WiFi.status()!=WL_CONNECTED) {error="link_lost"; break;}
     if (ms[0]==-2 || ms[1]==-2) {error="socket_unavailable"; break;}
-    char a[16]="null",g[16]="null",fields[480];
+    char a[16]="null",g[16]="null",fields[720];
     if (sent) snprintf(a,sizeof(a),"%d",arp);
     if (gateway>=-1) snprintf(g,sizeof(g),"%d",gateway);
     snprintf(fields,sizeof(fields),
       "\"seq\":%d,\"t_ms\":%lu,\"channel\":%d,\"rssi_dbm\":%d,"
       "\"tcp1_ms\":%d,\"tcp2_ms\":%d,\"tcp2_offset_ms\":%lu,\"span_ms\":%lu,"
       "\"gateway_ms\":%s,\"gateway_lead_ms\":%lu,\"arp_ms\":%s,\"round_ms\":%lu,"
-      "\"beacons\":%u,\"dhcp_state\":%d,\"dhcp_tries\":%d,\"lease_age_s\":%lu,\"lease_s\":%lu",
+      "\"beacons\":%u,\"dhcp_state\":%d,\"dhcp_tries\":%d,\"lease_age_s\":%lu,\"lease_s\":%lu,"
+      "\"mac_changes\":%u,\"virtual_kind\":%d,\"group_arp\":%u,\"gateway_announce\":%u,"
+      "\"bpdu\":%u,\"topology_flags\":%u,\"root_changes\":%u",
       i,(unsigned long)t,channel,rssi,ms[0],ms[1],(unsigned long)offset,(unsigned long)span,
       g,(unsigned long)(t-begin),a,(unsigned long)(millis()-begin),
-      count,lease.state,lease.tries,lease.age,lease.duration);
+      count,lease.state,lease.tries,lease.age,lease.duration,changes,kind,
+      prev.arp,prev.announcements,prev.bpdu,prev.topology,prev.rootChanges);
     emit(job.id,"sample",fields);
   }
   esp_wifi_set_promiscuous(false);

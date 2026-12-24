@@ -476,3 +476,23 @@ indicate AP transmissions, not successful uplink forwarding. A bound
 lease does not imply that a DHCP server is currently reachable.
 Neither a silent ARP target nor an empty beacon interval identifies
 a failed switch or gateway.
+
+### Link evidence on one-second jobs
+
+Newer fast samples include mac_changes (cumulative changes in the sender
+hardware address of the first matching gateway ARP reply in each round)
+and virtual_kind (last observed prefix: -1 unknown, 0 other, 1 IPv4 VRRP,
+2 HSRP v1/v2). A missed reply retains the last classification. Compare
+only within a job. A virtual address may survive failover.
+
+For the preceding interval between round starts, group_arp counts group
+ARP frames from this AP and gateway_announce counts those with both IPs
+equal to the gateway. bpdu counts recognized standard bridge-group
+configuration, rapid, MST common-header and notification frames.
+topology_flags counts notifications or frames with the topology change
+flag; root_changes counts observed root ID transitions. The first
+interval is partial. Counts are observations, not authenticated events.
+Repeated frames may be counted. AP filtering, sleep and loss may hide
+frames entirely. These are not router WAN packet classifications.
+Only counters and prefix classes leave the probe. No MACs or bridge IDs
+are exported. Legacy frames without these fields have unknown coverage.
