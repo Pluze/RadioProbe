@@ -1,6 +1,6 @@
 // C6 receive-only burst and rolling buffer. Register map and lane format documented by ESPARGOS
 // (esp-sdr, docs/how-it-works.md). Use the Wi-Fi driver for channel and power.
-#include "RadioJobs.h"
+#include "../core/RadioJobs.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_rom_crc.h>

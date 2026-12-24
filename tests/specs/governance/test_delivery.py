@@ -19,3 +19,15 @@ class DeliveryTests(unittest.TestCase):
     def test_license(self):
         self.assertEqual((ROOT / "LICENSE").read_bytes(), (ROOT / "host/python/LICENSE").read_bytes())
         self.assertIn('license = "MIT"', (ROOT / "host/python/pyproject.toml").read_text())
+
+
+class FirmwareLayoutTests(unittest.TestCase):
+    def test_sketch_implementations_are_in_modules(self):
+        sketch = ROOT / "hardware/xiao-esp32c6/RadioProbe"
+        self.assertEqual([p.name for p in sketch.glob("*.ino")], ["RadioProbe.ino"])
+        for p in sketch.rglob("*"):
+            if p.suffix in {".cpp", ".h", ".c", ".hpp"}:
+                parts = p.relative_to(sketch).parts
+                self.assertTrue(len(parts) >= 3 and parts[0] == "src",
+                                f"Move {p.name} into src/<module>/")
+        self.assertTrue((sketch / "src/core/RadioJobs.cpp").is_file())

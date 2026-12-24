@@ -39,6 +39,8 @@ a single measurement, a board check or a JSON download.
 
 ## Project layout
 
+See the [firmware module map](hardware/xiao-esp32c6/README.md) for the shared worker and optional tools.
+
     hardware/xiao-esp32c6/RadioProbe/   Arduino sketch for the connected board
     host/python/                       Installable Python driver and CLI
       src/radioprobe/                  Package implementation

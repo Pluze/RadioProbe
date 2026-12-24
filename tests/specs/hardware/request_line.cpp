@@ -1,9 +1,9 @@
-#include "ArpReply.h"
-#include "RequestLine.h"
-#include "CsiBins.h"
-#include "LinkTarget.h"
-#include "GatewayEcho.h"
-#include "BleStorage.h"
+#include "src/network/ArpReply.h"
+#include "src/core/RequestLine.h"
+#include "src/sensing/CsiBins.h"
+#include "src/network/LinkTarget.h"
+#include "src/network/GatewayEcho.h"
+#include "src/ble/BleStorage.h"
 #include <cassert>
 #include <cstring>
 
