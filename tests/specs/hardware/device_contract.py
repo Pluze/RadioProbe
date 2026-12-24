@@ -60,14 +60,18 @@ with Device(sys.argv[1]) as board:
     print("Trend rows",len(trend)-2,flush=True)
     job = board.send("wifi.sense", ssid_hex="00")
     assert board.receive() == {"id":job,"type":"error","code":"invalid_target"}
-    assert {"wifi.list", "wifi.check", "wifi.sense"} <= set(info["capabilities"])
+    assert {"wifi.list", "wifi.check", "wifi.path", "wifi.sense"} <= set(info["capabilities"])
     for row in list(board.run("wifi.list"))[1:-1]:
         assert len(bytes.fromhex(row["ssid_hex"])) <= 32 and "bssid" not in row
         assert row["open"] == (row["auth_mode"] == 0)
     for row in list(board.run("wifi.scan"))[1:-1]:
         assert not {"ssid_hex", "ssid", "bssid"} & row.keys()
     for params in ({}, {"ssid_hex":"00", "samples":1}, {"ssid_hex":"41", "samples":241}):
-        job = board.send("wifi.check", **params)
+        for operation in ("wifi.check", "wifi.path"):
+            job = board.send(operation, **params)
+            assert board.receive() == {"id":job,"type":"error","code":"invalid_target"}
+    for channel in (0, 15, False, 2.5):
+        job = board.send("wifi.path", ssid_hex="41", samples=1, channel=channel)
         assert board.receive() == {"id":job,"type":"error","code":"invalid_target"}
     job = board.send("gatt.read")
     assert board.receive() == {"id":job,"type":"error","code":"invalid_target"}

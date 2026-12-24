@@ -21,6 +21,7 @@ static const char *measure(const Job &job) {
   if (count < 0) return "scan_failed";
   int best = -1;
   for (int i = 0; i < count; ++i) {
+    if (job.target.channel && WiFi.channel(i) != job.target.channel) continue;
     if (WiFi.encryptionType(i) == WIFI_AUTH_OPEN && WiFi.SSID(i) == job.target.ssid &&
         (best < 0 || WiFi.RSSI(i) > WiFi.RSSI(best))) best = i;
   }
@@ -34,27 +35,45 @@ static const char *measure(const Job &job) {
   uint32_t start = millis();
   while (WiFi.status() != WL_CONNECTED) {
     if (cancelled == id) return nullptr;
-    if (millis() - start >= 10000) return "join_timeout";
+    if (millis() - start >= 10000) {
+      wifi_ap_record_t ap{};
+      if (job.operation == WifiPath && esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+        return "address_timeout";
+      return "join_timeout";
+    }
     delay(50);
   }
+  wifi_ap_record_t ap{};
+  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK || ap.primary != channel ||
+      ap.authmode != WIFI_AUTH_OPEN || memcmp(ap.bssid, bssid, sizeof(bssid))) return "link_lost";
   for (int seq = 0; seq < job.target.samples && cancelled != id; ++seq) {
-    uint32_t t = millis();
     if (WiFi.status() != WL_CONNECTED) return "link_lost";
+    uint32_t begin = millis();
+    int gateway = job.operation == WifiPath ? gatewayEcho(id) : -2;
+    if (cancelled == id) break;
+    uint32_t t = millis();
     int rssi = WiFi.RSSI();
     int first = connectMs(IPAddress(1,1,1,1));
     if (cancelled == id) break;
     uint32_t offset = millis() - t;
     int second = connectMs(IPAddress(8,8,8,8));
     if (WiFi.status() != WL_CONNECTED) return "link_lost";
-    char fields[220];
+    char extra[72] = {};
+    if (job.operation == WifiPath) {
+      char value[16] = "null";
+      if (gateway >= -1) snprintf(value, sizeof(value), "%d", gateway);
+      snprintf(extra, sizeof(extra), ",\"gateway_ms\":%s,\"gateway_lead_ms\":%lu",
+               value, (unsigned long)(t - begin));
+    }
+    char fields[256];
     snprintf(fields, sizeof(fields),
              "\"seq\":%d,\"t_ms\":%lu,\"channel\":%d,\"rssi_dbm\":%d,"
              "\"tcp1_ms\":%d,\"tcp2_ms\":%d,"
-             "\"tcp2_offset_ms\":%lu,\"span_ms\":%lu",
+             "\"tcp2_offset_ms\":%lu,\"span_ms\":%lu%s",
              seq, (unsigned long)t, channel, rssi, first, second,
-             (unsigned long)offset, (unsigned long)(millis() - t));
+             (unsigned long)offset, (unsigned long)(millis() - t), extra);
     emit(id, "sample", fields);
-    while (seq + 1 < job.target.samples && millis() - t < 3000 && cancelled != id) delay(25);
+    while (seq + 1 < job.target.samples && millis() - begin < 3000 && cancelled != id) delay(25);
   }
   return nullptr;
 }

@@ -37,17 +37,54 @@ def classify(board, host):
     return "partial" if -1 in board + host else "ok"
 
 
-def compare(board, ssid_hex, samples, stop=None):
+def gateway_fields(frame):
+    """An unavailable measurement is neither a timeout nor a zero-ms reply."""
+    ms, lead = frame.get("gateway_ms"), frame.get("gateway_lead_ms")
+    if ("gateway_ms" not in frame or type(lead) is not int or lead < 0 or
+            (ms is not None and (type(ms) is not int or not -1 <= ms <= lead))):
+        raise ValueError("Invalid gateway measurement")
+    return dict(gateway_ms=ms, gateway_lead_ms=lead)
+
+
+def recovered_runs(rounds):
+    """Report shared failures only with observed good rounds on both sides."""
+    result = []
+    previous = start = last = None
+    for row in rounds:
+        if previous and not 0 < (datetime.fromisoformat(row["utc"]) -
+                                datetime.fromisoformat(previous["utc"])).total_seconds() <= 5:
+            previous = start = None
+        if row["outcome"] == "both_failed" and previous:
+            if previous["outcome"] == "ok":
+                start = row
+            last = row
+        elif row["outcome"] == "ok" and start:
+            result.append(dict(first_utc=start["utc"], last_utc=last["utc"],
+                               rounds=last["seq"] - start["seq"] + 1, recovery_utc=row["utc"]))
+            start = None
+        else:
+            start = None
+        previous = row
+    return result
+
+
+def compare(board, ssid_hex, samples, stop=None, *, gateway=False, channel=None):
     """Schedule host probes independently. A stalled host must never delay USB reads."""
     if not isinstance(ssid_hex, str) or not re.fullmatch(r"(?:[0-9a-f]{2}){1,32}", ssid_hex):
         raise ValueError("Invalid SSID encoding")
     if 0 in bytes.fromhex(ssid_hex) or type(samples) is not int or not 1 <= samples <= 240:
         raise ValueError("Invalid Wi-Fi target or round count")
+    if type(gateway) is not bool:
+        raise ValueError("Gateway selection must be boolean")
+    if channel is not None and (not gateway or type(channel) is not int or not 1 <= channel <= 14):
+        raise ValueError("A probe channel requires wifi.path and a channel from 1 to 14")
+    options = {} if channel is None else dict(channel=channel)
+    operation = "wifi.path" if gateway else "wifi.check"
     start = time.monotonic()
     info, = board.run("system.info")
     finish = time.monotonic()
-    if "wifi.check" not in info["capabilities"]:
-        raise ValueError("This board lacks wifi.check")
+    if operation not in info["capabilities"]:
+        raise ValueError(f"This board lacks {operation}")
     if finish - start > .5:
         raise TimeoutError("Clock handshake too slow. Retry with an idle port.")
     anchor = (start + finish)/2
@@ -69,10 +106,12 @@ def compare(board, ssid_hex, samples, stop=None):
 
         used = set()
         rows = []
-        for frame in board.run("wifi.check", ssid_hex=ssid_hex, samples=samples,
-                               on_poll=tick, stop_event=stop):
+        for frame in board.run(operation, ssid_hex=ssid_hex, samples=samples,
+                               on_poll=tick, stop_event=stop, **options):
             if frame["type"] != "sample":
                 continue
+            if channel is not None and frame.get("channel") != channel:
+                raise ValueError("Unexpected probe channel")
             delta = (frame["t_ms"] - info["uptime_ms"]) % (1 << 32)
             when = anchor + delta/1000
             if when > time.monotonic() + .5 or (rows and when <= rows[-1][0]):
@@ -82,6 +121,8 @@ def compare(board, ssid_hex, samples, stop=None):
         after, = board.run("system.info")
         if info["boot"] != after["boot"] or info["elf_sha256"] != after["elf_sha256"]:
             raise RuntimeError("Board restarted during measurement")
+    report = []
+    echoes = dict(reply=0, no_reply=0, unavailable=0)
     for when, frame in rows:
         candidates = [(abs(t - when), i) for i, (t, *_) in enumerate(pending)
                       if i not in used and abs(t - when) <= .9]
@@ -97,12 +138,22 @@ def compare(board, ssid_hex, samples, stop=None):
             raise ValueError("Invalid TCP sample")
         outcome = classify(probe, host)
         counts[outcome] = counts.get(outcome, 0) + 1
-        yield dict(kind="round", utc=datetime.fromtimestamp(epoch + when, timezone.utc).isoformat(),
+        extra = gateway_fields(frame) if gateway else {}
+        if gateway:
+            ms = extra["gateway_ms"]
+            echoes["unavailable" if ms is None else "no_reply" if ms == -1 else "reply"] += 1
+        row = dict(kind="round", utc=datetime.fromtimestamp(epoch + when, timezone.utc).isoformat(),
                    seq=frame["seq"], channel=frame["channel"], rssi_dbm=frame["rssi_dbm"],
                    probe_ms=probe, host_ms=host, skew_ms=skew, outcome=outcome,
-                   span_ms=frame.get("span_ms"), tcp2_offset_ms=frame.get("tcp2_offset_ms"))
-    yield dict(kind="summary", rounds=len(rows), counts=counts,
-               clock_rtt_ms=round((finish-start)*1000))
+                   span_ms=frame.get("span_ms"), tcp2_offset_ms=frame.get("tcp2_offset_ms"),
+                   **extra)
+        report.append(row)
+        yield row
+    summary = dict(kind="summary", rounds=len(rows), counts=counts,
+                   clock_rtt_ms=round((finish-start)*1000), recovered_runs=recovered_runs(report))
+    if gateway:
+        summary["gateway"] = echoes
+    yield summary
 
 
 def experiment(studio, action, data):
@@ -132,7 +183,9 @@ def experiment(studio, action, data):
                 return {"networks": [f for f in board.run("wifi.list", stop_event=studio.cancel_radio)
                                      if f["type"] == "sample"]}
             rows = [r for r in compare(board, data.get("ssid_hex"), data.get("samples"),
-                                       studio.cancel_radio) if r["kind"] != "progress"]
+                                       studio.cancel_radio, gateway=data.get("gateway", False),
+                                       channel=data.get("channel"))
+                    if r["kind"] != "progress"]
             return {"rounds": rows[:-1], "summary": rows[-1]}
     except RuntimeError as exc:
         if studio.cancel_radio.is_set() and "cancelled" in str(exc):

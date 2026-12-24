@@ -72,7 +72,7 @@ void worker(void *) {
     } else if (job.operation == FixedCsi) {
       error = advertising ? "sensor_active" : fixedCsi(job);
       failed = error != nullptr;
-    } else if (job.operation == WifiCheck) {
+    } else if (job.operation == WifiCheck || job.operation == WifiPath) {
       error = advertising ? "sensor_active" : checkLink(job);
       failed = error != nullptr;
     } else if (job.operation == WifiSurvey || job.operation == WifiList) {

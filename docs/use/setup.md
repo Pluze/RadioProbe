@@ -157,7 +157,23 @@ failure. Even paired failures cannot identify the faulty equipment.
 The probe tests the destinations sequentially, so inspect the second
 start offset when available. USB receipt time includes both waits.
 
-For MATLAB, open the port with one client at a time.
+To check the probe’s first hop, enable **Ping the probe’s gateway** in
+Studio or add `--gateway` to `wifi.compare`. Pick a probe channel to
+restrict the strongest match to that channel. Omit the channel to let the
+probe choose. For board-only measurements use `wifi.path`.
+
+    .venv/bin/radioprobe --port PORT --open-ssid Lab --samples 120 --gateway --probe-channel 6 wifi.compare
+
+Gateway replies, no replies and unavailable measurements are counted
+separately. Echo can be filtered. The probe and computer may use different
+gateways. A `both_failed` round can occur when one path never worked.
+The summary also lists `recovered_runs`, consecutive shared TCP failures
+with a fully successful round on each side and no gap over five seconds.
+These are observed start times and recovery bounds, without a causal claim.
+
+For MATLAB, open the port with one client at a time. To add the gateway
+measurement, check for `wifi.path` and use it in place of `wifi.check`.
+Optionally assign `target.channel = 6` before running that operation.
 
     board = radioprobe.Device("PORT");
     info = board.run("system.info");
