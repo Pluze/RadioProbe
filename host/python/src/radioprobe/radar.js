@@ -10,12 +10,13 @@ const nameOf = r => (r.num ? "#"+String(r.num).padStart(2,"0") : "#"+r.id.slice(
 const range = r => r.reference==null ? (r.level>=-55?"Near":r.level>=-72?"Mid":"Weak") :
     "~"+Math.pow(10,(r.reference-r.level)/25).toFixed(1)+" m";
 function hint(r){
+    if(r.category==="?"||r.brand==="?")return "Conflicting evidence";
     const brand = r.brand==="?"?"":r.brand||"";
     const model = r.category==="?"?"":r.category||"";
     if(model && (model.startsWith("AirPods")||model==="Apple Watch"||model==="iPhone"))return model;
     return [brand,model].filter(Boolean).join(" ")||"Unknown";
 }
-const basis={apple_gap:"Company + device class",pairing:"Audio product code",product_name:"Advertised product name",
+const basis={protocol:"Broadcast family",apple_gap:"Company + device class",pairing:"Audio product code",product_name:"Advertised product name",
     appearance:"Device class",service:"Service",name:"Name prefix",conflict:"Conflicting claims"};
 let data, key="", page=0, revision=0, editing="", points=[], pending=false, timer;
 function node(tag,text,style=""){
@@ -169,7 +170,13 @@ function render(){
     if(s){
         put("title",nameOf(s));
         const why = s.category==="?"?"Conflicting claims":basis[s.evidence]||(s.brand&&s.brand!=="?"?"Company only":"Insufficient evidence");
-        $("kind").replaceChildren(pair("Possible type",hint(s)),pair("Evidence",why));
+        const a=d.analysis?.[0], rx=a?.reception;
+        $("kind").replaceChildren(pair(s.evidence==="service"?"Capability":"Possible type",hint(s)),
+            pair("Assessment",a?.grade||why),pair("Evidence",a?.evidence||why));
+        if(rx?.windows){
+            $("kind").append(pair("Reception",rx.description),
+                pair("Seconds heard in positive scans",rx.coverage+"% · "+rx.windows+" scans"));
+        }
         const m=Math.floor(s.seconds/60);
         $("stats").replaceChildren(pair("First seen",date(s.first)),pair("Last seen",date(s.last)),
             pair("Signal / range",s.level+" dBm · "+range(s)),pair("Visits / scans",s.visits+" / "+s.hits),
@@ -179,10 +186,11 @@ function render(){
         plot("trace",d.levels,"rssi",-110,-20,first,last);
         put("span",first?"dBm · "+date(first*60)+" – "+clock(last*60):"No samples in the last day");
         hours(d.levels,d.now);
-        const a=d.analysis?.[0];
         $("pattern").replaceChildren();
         if(a)$("pattern").append(node("h3",a.title),node("small","LAST 7 DAYS"),
-             node("p",a.reason),node("p",a.times),node("p",a.pattern),node("p",a.evidence));
+             node("p",a.reason),node("p",a.times),node("p",a.pattern));
+        if(a?.confidence)$("kind").append(pair("Type confidence",a.confidence));
+        if(a?.cycle)$("pattern").append(node("p",cycleText(a.cycle,d.now)));
         events("changes",d.changes);
     }
     const now=Math.floor(d.now/60);
@@ -233,7 +241,7 @@ $("prev").onclick=()=>{page--;refresh();};
 $("next").onclick=()=>{page++;refresh();};
 refresh();
 
-const names={alerts:"Strong BLE increase · 3 scans at -65 dBm or higher",daily:"Daily · 08:00",weekly:"Monday · 08:05"};
+const names={alerts:"Strong BLE increase · 3 or 6 scans at -65 dBm or higher",daily:"Daily · 08:00",weekly:"Monday · 08:05"};
 let reportsTimer,reportRevision=0;
 async function reports(change){
     clearTimeout(reportsTimer);
@@ -242,6 +250,7 @@ async function reports(change){
         if(change)await api("/reports",change);
         const r=await api("/reports");
         if(revision!==reportRevision)return;
+        insights(r);
         $("details").checked=r.details;
         $("details").onchange=()=>reports({kind:"details",enabled:$("details").checked});
         put("bark",r.configured?"BARK CONFIGURED":"LOCAL ONLY");
@@ -249,6 +258,9 @@ async function reports(change){
         for(const [id,s] of [["dailyStats",r.today],["weeklyStats",r.week]]){
             const [title,body]=r.previews[id==="dailyStats"?0:1];
             $(id).replaceChildren(node("b",title),node("p",body,"preview"),
+                pair("Type / function hints",(s.coverage?.typed??0)+" / "+(s.coverage?.capability??0)),
+                pair("Broadcast family only",s.coverage?.protocol??0),
+                pair("Company only / conflict",(s.coverage?.brand_only??0)+" / "+(s.coverage?.conflict??0)),
                 pair("Minutes observed / scans",s.minutes+" / "+s.scans),
                 pair("Distinct tags / familiar",s.tags+" / "+s.known),
                 pair("Quiet tag changes",s.suppressed??0),
@@ -272,3 +284,51 @@ async function reports(change){
     }finally{if(revision===reportRevision)reportsTimer=setTimeout(reports,30000);}
 }
 reports();
+
+function cycleText(c,now){
+    const timing=c.expected>now?"Next estimate "+date(c.expected):"Estimate elapsed · "+date(c.expected);
+    return c.count+" starts · "+(c.seconds/60).toFixed(1)+" min apart · spread "+c.spread+" s. "+timing;
+}
+function insights(r){
+    const room=r.today.room||{}, ref=room.baseline, rows=room.hours||[];
+    put("asOf",room.at?"Through "+date(room.at):"Awaiting observations");
+    const max=Math.max(1,...rows.map(h=>h.heard));
+    $("mix").replaceChildren(...rows.map(h=>{
+        const line=node("div","","mixRow"), bar=node("span","","mixBar");
+        for(const value of [h.strong,h.heard-h.weak-h.strong,h.weak]){
+            const part=node("i","");
+            part.style.flexGrow=Math.max(0,value);
+            bar.append(part);
+        }
+        bar.style.width=(100*h.heard/max)+"%";
+        const track=node("div","");
+        track.append(bar);
+        line.append(node("small",String(h.hour).padStart(2,"0")+":00"),track,node("b",h.heard.toFixed(1)));
+        line.title=h.scans+" scans · strong "+h.strong+" · weak "+h.weak;
+        return line;
+    }));
+    const base=$("baseline");
+    base.replaceChildren(node("b",room.recent==null?"Waiting for two sampled minutes":
+        !ref?.minutes?"Learning baseline":room.elevated?"Sustained rise":"Within usual range",room.elevated?"new":"known"));
+    if(ref?.minutes)base.append(pair(ref.days?ref.days+" prior days · same hour":"Previous 30 min",ref.minutes+" min sampled"),
+        pair("Typical / upper reference",ref.usual+" / "+ref.limit));
+    if(room.recent!=null)base.append(pair("Lower of last two averages",room.recent));
+    base.append(pair("Sustained rises today",room.rises??0));
+    if(room.latest)base.append(pair("Latest rise",clock(room.latest)));
+    put("context",r.context||"");
+    const cycles=$("cycles");
+    cycles.replaceChildren();
+    for(const c of r.cycles||[]){
+        const b=node("button","#"+c.number+" · "+cycleText(c,Date.now()/1000));
+        b.onclick=async()=>{
+            const result=await api("/presence?q="+c.number);
+            const row=result.history.find(s=>s.num===c.number);
+            if(row)select(row.id);
+            else put("context","Signal no longer in retained history.");
+        };
+        cycles.append(b);
+    }
+    if(!cycles.childNodes.length)put("cycles","No regular sequence yet.");
+    $("support").replaceChildren(pair("Supported types today",r.today.coverage?.supported??0),
+        pair("Conflicting evidence",r.today.coverage?.conflict??0));
+}

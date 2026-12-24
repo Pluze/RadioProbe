@@ -243,7 +243,7 @@ All three switches default on when configured. Change each in Reports & alerts.
 Open a radar row for a seven-calendar-day summary. The same local number
 links it to a notification. A report highlights up to two signals. It favors
 strong new signals, then labeled or frequent observations. The second slot
-favors returns. First sightings and returns after three missed clean scans
+favors specific type evidence, then returns. First sightings and returns after three missed clean scans
 count as appearances. Restarting a receiver is a resumption. Times describe
 radio reception and inferred loss, never a person's movements. Day and week
 counts use only data inside the named interval. A recurring hour requires
@@ -299,3 +299,72 @@ never justifies an iPhone, Apple Watch or AirPods label.
   other without a notification. Unrelated changes in reception or a
   long overlap during rotation can still cause a notification. This
   filter cannot count unique physical devices or guarantee deduplication.
+
+### Interpreting evidence in the radar and reports
+
+Select a signal to see its evidence and reception quality. The host uses
+the existing detail scan and standard [Bluetooth assigned numbers](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Assigned_Numbers/out/en/index-en.html).
+It combines the company, device appearance, recognized product words,
+audio product codes, advertised services and service-data identifiers.
+A solicitation is a request, so it does not establish a capability.
+
+A keyboard appearance plus a matching input service offers two supporting
+clues. An input service alone gives a function and cannot establish a
+keyboard. An environmental service, an audio service or [Fast Pair](https://developers.google.com/nearby/fast-pair/specifications/characteristics)
+can indicate functionality. An iBeacon frame or [Apple Nearby Info](https://github.com/furiousMAC/continuity/blob/master/messages/nearby_info.md)
+suggests a broadcast purpose only. Incompatible specific types produce a
+conflict. Repetition alone never upgrades confidence or familiarity.
+Support labels describe evidence, not probabilities or verified identity.
+
+Reception describes eight-second windows in which the tag was heard.
+Coverage divides the number of one-second bins with reception by the
+total bins in those positive windows. At least 75 percent is continuous,
+at most 35 percent intermittent. A majority of window medians at or above
+-55 dBm is strong, a majority below -72 dBm weak. Missing windows are
+excluded from this metric. It cannot determine how long someone stayed.
+RSSI and Wi-Fi channel counts are never used to identify or join devices.
+
+Daily and weekly reports count distinct observed tags with type, function,
+broadcast family, company-only or conflicting evidence. Counts may be
+partial during upgrades. Evidence and reception summaries start at
+collection and are scoped to the requested dates. The current roster can
+retain older hints. Only fixed category labels and aggregate counts are
+added to the private SQLite database. These follow the daily retention and
+Clear history rules. No new network service or hardware is required.
+
+### Room patterns and alert context
+
+The radar refreshes the room panel with the report previews every 30 seconds.
+Select a recurring tag to inspect its last seven calendar days. Four starts
+(first observation or return) with three similar gaps suggest a cycle.
+The median interval must be 5 minutes to 24 hours, with each gap within
+5 percent or two minutes, whichever is smaller. Resuming a paused scan
+does not count as a new arrival. A prediction covers one interval only.
+Daily and weekly summaries use only observations within the reported dates.
+
+Hourly bars show mean tags per scan. The host weights each tag's smoothed
+minute RSSI by hits, separating strong (at least -55 dBm) and weak (below
+-72 dBm) observations. A separate -65 dBm threshold matches alert strength.
+The baseline uses minutes with at least three scans. After three prior dates
+with at least ten such minutes each at the same local hour, it uses those
+hours. Until then it needs ten usable minutes in the preceding half hour.
+The last two completed minutes stay out of the sample. Two consecutive
+minute averages above the rounded-up 90th percentile count as a rise.
+Overlapping windows count once. Missing intervals break a rise.
+
+The existing three-scan net increase and cooldown still apply. With a
+baseline, an immediate alert also requires all three recent scan counts
+to exceed the reference limit. Other qualifying tags must remain strong
+for six scans before delivery. Daily confirmation counts still use three
+scans. A rise alone never triggers a push. Reports prioritize a specific
+type clue for the second example before falling back to frequent returns.
+Higher type confidence requires compatible supporting sources and three
+positive reception windows. A service alone remains a capability. Rotating
+tags never inherit labels, calibration or evidence from another address.
+
+Studio backfills available completed minutes from retained observations.
+Minute totals contain no tag identifiers and follow the 16-date report
+retention and clear policy. SQLite uses write-ahead logging. Keep its
+sidecar files private and use SQLite backup for a consistent live copy.
+A busy write is retried on the same USB session. Check the last scan time
+for interruptions. A gap cannot establish a device's departure.

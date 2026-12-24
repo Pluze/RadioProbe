@@ -6,7 +6,7 @@ import re
 from threading import Event, Thread
 import time
 
-from . import patterns, quiet
+from . import patterns, quiet, evidence, room
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS daily_tags(day TEXT, id TEXT, known INTEGER,
@@ -79,7 +79,10 @@ def observe(db, at, previous, found, wifi, dropped, details, boot):
                    [(level, key) for key, (level, _) in found.items()])
     db.execute("""INSERT INTO distribution VALUES(?,?,1) ON CONFLICT(day,seen)
                DO UPDATE SET n=n+1""", (day.isoformat(),len(found)))
+    if previous is None or previous//60!=at//60:
+        room.archive(db,at)
     quiet.gate(db,at,start,day.isoformat(),found)
+    evidence.record(db,day.isoformat(),at,found)
     patterns.update(db,at,details,boot)
     count = db.execute("SELECT count(*) FROM candidates WHERE streak=3 AND confirmed=0").fetchone()[0]
     db.execute("UPDATE candidates SET confirmed=1 WHERE streak=3 AND confirmed=0")
@@ -91,6 +94,7 @@ def observe(db, at, previous, found, wifi, dropped, details, boot):
         cutoff = (day-15*DAY).isoformat()
         db.execute("DELETE FROM daily_tags WHERE day<?", (cutoff,))
         patterns.prune(db,cutoff)
+        db.execute("DELETE FROM room_minutes WHERE day<?",(cutoff,))
         db.execute("DELETE FROM quiet_counts WHERE day<?",(cutoff,))
         db.execute("DELETE FROM distribution WHERE day<?", (cutoff,))
         db.execute("DELETE FROM highlights WHERE day<?", (cutoff,))
@@ -123,7 +127,7 @@ def summary(db, first, end):
         SELECT min(first_at),max(last_at),sum(confirmed),max(latest),sum(monitored),count(*)
         FROM highlights WHERE day>=? AND day<?""",days).fetchone()
     muted = db.execute("SELECT coalesce(sum(suppressed),0) FROM quiet_counts WHERE day>=? AND day<?",days).fetchone()[0]
-    return dict(suppressed=muted,profiles=patterns.profiles(db,first,end),low=low,high=high,begin=begin,finish=finish,confirmed=confirmed or 0,
+    return dict(room=room.assess(db,*days,finish),coverage=evidence.coverage(db,days),suppressed=muted,profiles=patterns.profiles(db,first,end),low=low,high=high,begin=begin,finish=finish,confirmed=confirmed or 0,
                 latest=latest,monitored=monitored or 0,days=observed_days,first=days[0], last=(end-DAY).isoformat(), scans=scans, peak=peak, dropped=drops,
                 minutes=minutes, tags=tags, known=known, new=firsts,
                 returns=returns, lost=lost, wifi=wifi)
@@ -178,6 +182,18 @@ def report_text(kind, r):
     lines.append(scope+" \xb7 \u76d1\u6d4b\u7ea6 "+duration.strip())
     if r.get("suppressed"):
         lines.append(f"\u6709 {r['suppressed']} \u6b21\u6807\u7b7e\u53d8\u5316\u672a\u4f34\u968f\u5f3a\u4fe1\u53f7\u51c0\u589e\uff0c\u5df2\u9759\u9ed8\u3002")
+    lines.extend(room.notes(r.get("room"),kind in ("preview","week_preview")))
+    coverage = r.get("coverage",{})
+    if any(coverage.get(k) for k in ("typed","brand_only","capability","protocol")):
+        parts = []
+        for field, description in (("protocol","\u53ef\u5224\u65ad\u5e7f\u64ad\u7528\u9014"),("typed","\u6709\u7c7b\u578b\u7ebf\u7d22"),("capability","\u4ec5\u80fd\u5224\u65ad\u529f\u80fd"),("brand_only","\u4ec5\u6709\u5382\u5546\u7ebf\u7d22")):
+            if coverage.get(field):
+                parts.append(str(coverage[field])+" \u4e2a"+description)
+        lines.append("\u671f\u95f4\u7684\u84dd\u7259\u6807\u7b7e\u4e2d\uff0c"+"\uff0c".join(parts)+"\u3002")
+    if coverage.get("supported"):
+        lines.append(f"\u5176\u4e2d {coverage['supported']} \u4e2a\u6807\u7b7e\u6709\u591a\u9879\u7c7b\u578b\u8bc1\u636e\u4e14\u81f3\u5c11\u547d\u4e2d\u4e09\u8f6e\u3002")
+    if coverage.get("conflict"):
+        lines.append(f"\u53e6\u6709 {coverage['conflict']} \u4e2a\u6807\u7b7e\u4fe1\u606f\u77db\u76fe\uff0c\u6682\u4e0d\u5224\u65ad\u3002")
     if r.get("profiles"):
         lines.extend(["",*patterns.lines(r["profiles"])])
     return heading+" \xb7 "+headline, "\n".join(lines)
@@ -233,7 +249,8 @@ class Bulletins:
         with self.history.db() as db:
             daily = summary(db,today,today+DAY)
             week = summary(db,today-today.weekday()*DAY,today+DAY)
-            return dict(configured=self.path.is_file(), error=self.error,
+            pending,context = room.alerts(db,int(time.time()))
+            return dict(cycles=room.cycles(db,((today-6*DAY).isoformat(),(today+DAY).isoformat()),int(time.time())),pending=len(pending),context=context,configured=self.path.is_file(), error=self.error,
                         details=bool(db.execute("SELECT details FROM preferences").fetchone()[0]),
                         previews=[report_text("preview",daily),report_text("week_preview",week)],
                         notices=[dict(r) for r in db.execute("SELECT * FROM notices")],
@@ -254,12 +271,12 @@ class Bulletins:
                         items.append((kind,start.isoformat(),report_text(kind,report),[]))
             rule = policies["alerts"]
             if rule["enabled"] and at>=max(rule["retry"],rule["sent"]+900):
-                ids = [r[0] for r in db.execute("""SELECT id FROM candidates JOIN signals USING(id)
-                    WHERE confirmed=1 AND streak>=3 AND state='live' AND label='' AND last>=?""", (at-30,))]
+                ids,context = room.alerts(db,at)
                 if ids:
                     today = date.fromtimestamp(at)
                     samples = [p for key in ids[:2] for p in patterns.profiles(db,today-DAY,today+DAY,key)]
-                    items.append(("alerts","",alert_text(len(ids),at,samples),ids))
+                    title,body = alert_text(len(ids),at,samples)
+                    items.append(("alerts","",(title,context+body),ids))
         # No SQLite lock or serial session is held while contacting Bark.
         for kind, period, message, ids in items:
             if self.stop.is_set():

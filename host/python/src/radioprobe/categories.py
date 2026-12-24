@@ -2,6 +2,7 @@
 import re
 
 from .advertising import decode_ad
+from .evidence import normalize
 
 # Public proximity-pairing product values, in wire order.
 AIRPODS = {
@@ -42,13 +43,24 @@ def compact(rows):
                     if k in field:
                         item[k] = field[k] if item[k] in (-1,field[k]) else -2
                 if "company_id" in field:
-                    product = pairing_family(field["hex"])
+                    value = field["hex"]
+                    # Classify only the public frame family. Ignore the contents.
+                    if value.startswith("4c0010") and len(value)>=10 and int(value[6:8],16)*2+8==len(value):
+                        item.setdefault("protocols",set()).add("nearby")
+                    if value.startswith("4c000215") and len(value)==50:
+                        item.setdefault("protocols",set()).add("beacon")
+                    product = pairing_family(value)
                     if product:
                         item["product"] = product if item.get("product",product)==product else "?"
                 if field.get("name"):
                     item["name_hex"] = field["hex"]
-                if field.get("type") in (2,3) and "1812" in field.get("uuids",[]):
-                    item["service"] = "1812"
+                    item.setdefault("names",set()).add(field["hex"])
+                # A solicitation asks for a service. Only offerings are evidence.
+                ids = field.get("uuids",[]) if field.get("type") in range(2,8) else []
+                for raw in (*ids,field.get("service_uuid")):
+                    service = normalize(raw)
+                    if service:
+                        item.setdefault("services",set()).add(service)
     return list(groups.values())
 
 
