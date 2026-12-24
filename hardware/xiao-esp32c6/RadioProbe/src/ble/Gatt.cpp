@@ -93,8 +93,8 @@ const char *gattRead(const Job &job) {
   if (!replies) {
     replies = xQueueCreate(10, sizeof(Reply));
     if (!replies) return "no_memory";
-    BLEDevice::setCustomGattcHandler(receiveGatt);
   }
+  if (esp_ble_gattc_register_callback(receiveGatt)!=ESP_OK) return "client_register";
   xQueueReset(replies);
   Reply r{};
   if (esp_ble_gattc_app_register(APP) != ESP_OK || !waitFor(ESP_GATTC_REG_EVT, r, 1000)) return "client_register";

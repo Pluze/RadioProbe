@@ -1,3 +1,4 @@
+#include "src/sdr/Dual.h"
 #include "src/sdr/IQPair.h"
 #include "src/network/LinkEvidence.h"
 #include "src/core/RequestLine.h"
@@ -9,6 +10,24 @@
 #include <cstring>
 
 int main() {
+  {
+    using namespace dual;
+    static uint32_t x[size], y[size];
+    for (unsigned i=0;i<size;++i) x[i]=y[i]=mark;
+    for (unsigned i=0;i<14500;++i) {
+      x[(3000+i)&mask]=i;
+      y[(17500+i)&mask]=i+14500;
+    }
+    Span a,b;
+    assert(identify(x,a) && identify(y,b) && joined(a,b));
+    assert(a.first==3000 && a.length==14500 && b.first==(17500&mask));
+    ++b.first;
+    assert(!joined(a,b));
+    x[5000]=mark;
+    assert(!identify(x,a));
+    for(auto &v:y)v=1;
+    assert(!identify(y,b));
+  }
   for (uint32_t i=0;i<1024;i++) {
     uint32_t a=i|((1023-i)<<10), b=a^0xfffff;
     uint8_t pair[5];

@@ -40,12 +40,15 @@ request. Consumers should wait for the target job's terminal frame.
 | sdr.ring | Roll a raw IQ buffer and return one window. |
 | sdr.freeze | Request an early window for the active ring job. |
 | sdr.stream | Collect timestamped integrated IQ readings. |
-| sdr.iq | One discontinuous C6 raw IQ burst. Requires integer mhz, rate and count. |
+| sdr.iq | One bounded C6 raw IQ burst. Requires integer mhz, rate and count. |
 | sensor.burst | Ten-second RadioProbe Demo peripheral with a board-side timeout. |
 | sensor.start | Start the RadioProbe Demo Environmental Sensing GATT service, UUID 181A, temperature 2A6E in hundredths of a degree Celsius. The demo varies the value while its worker is idle. |
 | sensor.stop | Stop advertising and pause updates. Existing clients may stay connected. |
 
 The sensor remains enabled after its start job finishes until stopped or reset.
+A connected demo peer or active advertising blocks non-BLE jobs with
+sensor_active. Before switching radios the worker releases only an idle BLE
+stack. The next BLE job initializes it again. The device boot ID is unchanged.
 Host cancellation and serial disconnection do not undo previously applied state.
 
 ## Host behavior
@@ -303,6 +306,16 @@ before acceptance. An active sensor returns sensor_active. BLE and Wi-Fi
 measurements are serialized. Wi-Fi station mode is released before sending
 chunks. A hardware timeout or failed buffer guard returns iq_incomplete.
 
+With iq_wide in system.info, sdr.iq accepts wide=true for integer centers
+1960 through 2670 MHz. This is a tuning request without lock confirmation.
+With iq_dual, count=28672 selects a two-bank shot at rate=16 and pair20=true.
+The first sample includes start_index and next_index (0..16383) and handoff
+(14000..15500 pairs). Require (start_index + handoff) modulo 16384 to equal
+next_index. The hardware cursor advances without a restart. Reject a broken
+arc, missing marker boundary or insufficient combined length. The low 20
+bits of an incrementing test counter trigger iq_counter. Other modes retain
+their original limits.
+
 Sample seq starts at zero. Each chunk echoes mhz, rate and count, and
 includes offset in complex samples, iq in lowercase hexadecimal and crc
 as the unsigned decimal CRC32 (zlib) of the decoded chunk bytes. Each
@@ -318,7 +331,7 @@ chunks. USB speed limits update frequency independently of sample rate.
     {"id":43,"op":"sdr.ring","mhz":2437,"rate":40,"count":8192,"duration_ms":2000}
     {"id":44,"op":"sdr.freeze","job_id":43}
 
-Use sdr.iq centers and rates, 256 to 8192 pairs and 100 to 8000 ms.
+Use Wi-Fi centers (2412–2462 MHz, step 5) and sdr.iq rates, 256 to 8192 pairs and 100 to 8000 ms.
 The first chunk adds ring_us, probes, stalls (unchanged pointer checks),
 cursor and frozen (early stop). Chunks hold up to 96 pairs with the same
 packing and CRC as sdr.iq. Freeze preserves the window. Use job.cancel
@@ -328,7 +341,7 @@ to discard it. Wait for the original job to finish before switching modes.
 
     {"id":45,"op":"sdr.stream","mhz":2442,"duration_ms":500}
 
-Use sdr.iq centers and 100 to 8000 ms. Expect four readings per ms.
+Use Wi-Fi centers (2412–2462 MHz, step 5) and 100 to 8000 ms. Expect four readings per ms.
 Chunks carry seq, offset in readings, mhz, period_us (250), crc and
 samples. Decode hexadecimal samples into up to 24 little-endian triples
 of uint32 elapsed microseconds, int32 I sum and int32 Q sum. Check CRC32

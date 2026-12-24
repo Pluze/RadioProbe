@@ -3,7 +3,10 @@
 #include <BLEDevice.h>
 
 namespace {
-BleStorage storage;
+// The ADC uses only the low 64 KiB of reserved bank 2. Keep report
+// storage beyond the 96 KiB estimator queue. The worker never runs GAP scans during IQ.
+static_assert(sizeof(BleStorage)<=0x7000);
+BleStorage &storage=*new (reinterpret_cast<void *>(0x40859000)) BleStorage;
 PeerList peers;
 size_t used;
 uint32_t lost, finished;
@@ -125,7 +128,7 @@ void extendedEvent(esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
     phase = p->ext_scan_stop.status == ESP_BT_STATUS_SUCCESS ? Stopped : Failed;
 }
 
-void installGapHandler() { BLEDevice::setCustomGapHandler(extendedEvent); }
+bool installGapHandler() { return esp_ble_gap_register_callback(extendedEvent)==ESP_OK; }
 
 static bool ack(esp_err_t rc) {
   if (rc != ESP_OK) return false;
@@ -169,7 +172,6 @@ const char *extendedScan(const Job &job, uint32_t &dropped) {
     storage.emplace<LegacyReports>();
   }
   const uint32_t duration = trend ? 800 : extended ? 500 : job.operation == BleSurvey ? 200 : job.operation == BleDetails ? 400 : 300;
-  auto *scan = BLEDevice::getScan();
   phase = Configuring;
   esp_ble_ext_scan_params_t params{};
   params.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
@@ -179,20 +181,20 @@ const char *extendedScan(const Job &job, uint32_t &dropped) {
   if (extended) params.cfg_mask |= ESP_BLE_GAP_EXT_SCAN_CFG_CODE_MASK;
   params.uncoded_cfg = {(trend || job.operation == BleSurvey) ? BLE_SCAN_TYPE_PASSIVE : BLE_SCAN_TYPE_ACTIVE,40,40};
   params.coded_cfg = params.uncoded_cfg;
-  if (scan->setExtScanParams(&params) != ESP_OK || !waitWhile(Configuring, 1200) || phase != Ready) {
+  if (esp_ble_gap_set_ext_scan_params(&params) != ESP_OK || !waitWhile(Configuring, 1200) || phase != Ready) {
     phase = Idle;
     return "ext_config";
   }
   phase = Starting;
-  if (scan->startExtScan(duration, 0) != ESP_OK || !waitWhile(Starting, 1200) || phase != Running) {
-    scan->stopExtScan();
+  if (esp_ble_gap_start_ext_scan(duration, 0) != ESP_OK || !waitWhile(Starting, 1200) || phase != Running) {
+    esp_ble_gap_stop_ext_scan();
     phase = Idle;
     return "ext_start";
   }
   uint32_t start = millis();
   while (phase == Running && cancelled != id && millis() - start < duration*10+500) delay(10);
   if (phase == Running) {
-    scan->stopExtScan();
+    esp_ble_gap_stop_ext_scan();
     waitWhile(Running, 1000);
   }
   bool ok = phase == Stopped;

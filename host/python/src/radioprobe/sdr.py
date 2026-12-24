@@ -17,13 +17,16 @@ import numpy as np
 import serial
 
 RATES = {16: 6, 40: 1, 80: 0}
+DUAL = 28672
 SIZES = (1024, 2048, 4096, 8192, 16380)
 
 
-def settings(mhz, rate, count, bits, *, wide=False):
+def settings(mhz, rate, count, bits, *, wide=False, integrated=False):
     low, high = (1960, 2670) if wide else (2400, 2483)
+    dual = integrated and count==DUAL and rate==16 and bits==10
     if (any(type(x) is not int for x in (mhz, rate, count, bits)) or
-            not low <= mhz <= high or rate not in RATES or count not in SIZES or bits not in (8, 10)):
+            not low <= mhz <= high or rate not in RATES or
+            (count not in SIZES and not dual) or bits not in (8, 10)):
         raise ValueError("Invalid receiver settings")
 
 
@@ -102,6 +105,7 @@ class Burst:
     source: str
     timestamp: str
     ring: dict | None = None
+    banks: dict | None = None
 
     def spectrum(self):
         n = len(self.iq)
@@ -116,7 +120,7 @@ class Burst:
         peak = int(np.argmax(db))
         # Peak pooling for display only. Keep full precision IQ for export.
         bins = np.maximum.reduceat(db, np.arange(0, n, (n + 1023)//1024))
-        return dict(ring=self.ring, mhz=self.mhz, rate=self.rate, bits=self.bits, count=n,
+        return dict(ring=self.ring, banks=self.banks, mhz=self.mhz, rate=self.rate, bits=self.bits, count=n,
                     timestamp=self.timestamp, source=self.source, quality=quality,
                     peak=self.mhz + (peak-n//2)*self.rate/n if db[peak] > -140 else None,
                     level=round(float(db[peak]), 2), floor=round(float(np.median(db)), 2),
@@ -129,6 +133,8 @@ class Burst:
                            "core:recorder": f"RadioProbe {self.source} {self.bits}bit"},
                 "captures": [{"core:sample_start": 0, "core:frequency": self.mhz*1000000,
                               "core:datetime": self.timestamp}], "annotations": []}
+        if self.banks:
+            meta["global"]["core:description"] = "Dual IQ " + json.dumps(self.banks)
         if self.ring:
             meta["global"]["core:description"] = "Rolling IQ " + json.dumps(self.ring)
         result = BytesIO()
@@ -143,13 +149,13 @@ class Burst:
 
 def replay(raw):
     """Read only RadioProbe's own bounded, uncompressed SigMF subset."""
-    if len(raw) > 160000:
+    if len(raw) > 245760:
         raise ValueError("Archive too large")
     with tarfile.open(fileobj=BytesIO(raw), mode="r:") as tar:
         files = {}
         for entry in tar:
             if (not entry.isfile() or entry.name not in ("burst/burst.sigmf-meta", "burst/burst.sigmf-data")
-                    or entry.name in files or not 0 < entry.size <= 16380*8):
+                    or entry.name in files or not 0 < entry.size <= DUAL*8):
                 raise ValueError("Unexpected archive entry")
             files[entry.name] = tar.extractfile(entry).read()
     if set(files) != {"burst/burst.sigmf-meta", "burst/burst.sigmf-data"}:
@@ -164,7 +170,7 @@ def replay(raw):
     mhz, f = divmod(capture["core:frequency"], 1000000)
     bits = int(label[2])
     iq = np.frombuffer(files["burst/burst.sigmf-data"], dtype="<c8")
-    settings(mhz, rate, len(iq), bits, wide=label[1]=="C6SDR")
+    settings(mhz, rate, len(iq), bits, wide=label[1]!="Synthetic", integrated=label[1]=="RadioProbe")
     if (r or f or not np.isfinite(iq).all() or np.max(np.abs(iq.real)) > 1
             or np.max(np.abs(iq.imag)) > 1):
         raise ValueError("Invalid recording")
@@ -176,7 +182,12 @@ def replay(raw):
         if label[1] != "RadioProbe" or len(iq) > 8192:
             raise ValueError("Invalid rolling recording")
         ring = ring_stats(json.loads(note[11:]))
-    return Burst(mhz, rate, bits, iq, label[1], stamp, ring)
+    banks = None
+    if len(iq)==DUAL:
+        if not isinstance(note,str) or not note.startswith("Dual IQ "):
+            raise ValueError("Missing bank boundary")
+        banks = bank_stats(json.loads(note[8:]))
+    return Burst(mhz, rate, bits, iq, label[1], stamp, ring, banks)
 
 
 def utc():
@@ -296,17 +307,31 @@ def ring_stats(row):
     return dict(**data,frozen=row["frozen"])
 
 
-def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_event=None, *, pair20=False):
+def bank_stats(row):
+    if not isinstance(row, dict):
+        raise ValueError("Missing bank telemetry")
+    a, b, length = (row.get(k) for k in ("start_index","next_index","handoff"))
+    if (any(type(n) is not int for n in (a,b,length)) or not 0<=a<16384 or
+            not 14000<=length<=15500 or (a+length)%16384 != b):
+        raise ValueError("Discontinuous bank boundary")
+    return dict(start_index=a, next_index=b, handoff=length)
+
+
+def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_event=None, *, pair20=False, wide=False):
     """One protocol-1 job, with the caller retaining exclusive USB ownership."""
-    settings(mhz,rate,count,bits)
-    if mhz not in range(2412,2463,5):
+    settings(mhz,rate,count,bits,wide=wide,integrated=True)
+    if count==DUAL and not pair20:
+        raise ValueError("Dual capture requires pair20")
+    if (not wide or duration_ms is not None) and mhz not in range(2412,2463,5):
         raise ValueError("Use Wi-Fi channel centers 2412 to 2462 MHz in 5 MHz steps")
     stamp = utc()
     data = bytearray()
     complete = False
     ring = duration_ms is not None
     params = dict(mhz=mhz,rate=rate,count=count)
-    stats = None
+    stats = banks = None
+    if wide and not ring:
+        params["wide"] = True
     if pair20:
         params["pair20"] = True
     stride = 5 if pair20 else 6  # bytes per two complex samples
@@ -321,6 +346,8 @@ def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_even
             complete = row["status"]=="complete"
         if row["type"]!="sample":
             continue
+        if count==DUAL and not data:
+            banks = bank_stats(row)
         if ring and not data:
             stats = ring_stats(row)
         part = bytes.fromhex(row["iq"])
@@ -337,7 +364,7 @@ def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_even
         iq = unpack(data, 10)
         if bits == 8:
             iq = (np.floor(iq.real*128) + 1j*np.ceil(iq.imag*128))/128
-        return Burst(mhz,rate,bits,iq,"RadioProbe",stamp,stats)
+        return Burst(mhz,rate,bits,iq,"RadioProbe",stamp,stats,banks)
     octets = np.frombuffer(data,dtype=np.uint8).reshape(-1,3).astype(np.int32)
     words = octets[:,0] | octets[:,1]<<8 | octets[:,2]<<16
     def component(shift):
