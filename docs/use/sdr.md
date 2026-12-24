@@ -43,15 +43,6 @@ Live, synthetic and replayed bursts use the same calculation. Timed
 estimator results also show the longest consecutive run of intervals
 within 10 percent of the nominal 250 microseconds.
 
-In a separate MATLAB session after releasing USB, use the native reader.
-
-    addpath('host/matlab')
-    d = radioprobe.Device("PORT");
-    x = radioprobe.iqBurst(d,2437,40,4096);
-    [x,window] = radioprobe.iqBurst(d,2437,40,8192,500);
-    rows = radioprobe.iqStream(d,2442,2000);
-    clear d
-
 ## Rolling IQ and timed IQ stream
 
 Rolling IQ keeps overwriting a 16384-pair buffer for 100 to 8000 ms.

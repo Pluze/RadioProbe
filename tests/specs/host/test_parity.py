@@ -1,4 +1,4 @@
-"""Check native session outcomes against a shared, synthetic wire transcript."""
+"""Check the Python driver against an independent synthetic wire transcript."""
 import json
 from pathlib import Path
 import unittest

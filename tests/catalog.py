@@ -8,12 +8,12 @@ SPECS = ROOT / "tests/specs"
 CONTRACTS = {
     "hardware/test_image.py": ("usb-update", "headless"),
     "hardware/request_line.cpp": ("framing", "native"),
-    "host/serialParity.m": ("interoperability", "matlab"),
     "host/test_parity.py": ("interoperability", "headless"),
     "governance/test_delivery.py": ("distribution", "headless"),
     "governance/test_hygiene.py": ("source", "headless"),
     "governance/test_manuals.py": ("documentation", "headless"),
     "governance/test_selection.py": ("selection", "headless"),
+    "host/python/test_tools.py": ("web-tools", "headless"),
     "host/python/test_studio.py": ("recording", "headless"),
     "host/python/test_presence.py": ("presence", "headless"),
     "host/python/test_bulletins.py": ("bulletins", "headless"),
@@ -24,25 +24,21 @@ CONTRACTS = {
     "host/python/test_connectivity.py": ("connectivity", "headless"),
     "host/python/test_sdr.py": ("sdr", "headless"),
     "host/python/test_contract.py": ("transport", "headless"),
-    "host/matlab/guiUnavailable.m": ("recovery", "hidden-gui"),
-    "host/matlab/guiJourney.m": ("workflow", "connected-gui"),
     "hardware/device_contract.py": ("radio", "connected"),
     "hardware/repeated_jobs.py": ("session-continuity", "connected"),
 }
 
 
 def validate_catalog(folder=SPECS):
-    supported = {"headless", "native", "matlab", "hidden-gui", "connected-gui", "connected"}
+    supported = {"headless", "native", "connected"}
     for spec, (_, environment) in CONTRACTS.items():
         if environment not in supported:
             raise ValueError(f"Unknown execution environment for {spec}: {environment}")
     files = {p.relative_to(folder).as_posix() for p in folder.rglob("*")
-             if p.suffix in {".m", ".py", ".cpp"}}
+             if p.suffix in {".py", ".cpp"}}
     mismatch = files.symmetric_difference(CONTRACTS)
-    for fixture in ("host/Transcript.m", "host/frames.json"):
-        if not (folder / fixture).is_file():
-            raise ValueError(f"Missing shared transport fixture: {fixture}")
-        mismatch.discard(fixture)
+    if not (folder / "host/frames.json").is_file():
+        raise ValueError("Missing transport fixture: host/frames.json")
     if mismatch:
         raise ValueError(f"Missing or unclassified specifications: {sorted(mismatch)}")
 
@@ -55,26 +51,37 @@ def run_suite(name):
     return unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
 
 
-def select(paths):
+def select(paths, removed=()):
     owners = {"governance"}
     for name in paths:
         if name.startswith(("hardware/", "docs/reference/", "tests/", ".github/")):
-            owners.update(("hardware", "host/python", "host/matlab"))
+            owners.update(("hardware", "host/python"))
         elif name.startswith(("host/python/", "agents/", ".agents/")):
             owners.update(("host/python", "hardware"))
         elif name in {"AGENTS.md", "host/AGENTS.md"}:
-            owners.update(("hardware", "host/python", "host/matlab"))
-        elif name.startswith("host/matlab/"):
-            owners.add("host/matlab")
-            # A connected GUI needs the same board identity check as the CLI.
-            owners.add("hardware")
+            owners.update(("hardware", "host/python"))
+        elif name.startswith("host/") and name in removed:
+            # Removed host sources still require full integration checks.
+            owners.update(("hardware", "host/python"))
         elif name.startswith("docs/") or name in {"LICENSE", "CONTRIBUTING.md", "README.md", ".gitignore", ".gitattributes"}:
             continue
         else:
             raise ValueError(f"Unclassified change: {name}")
-    if owners.intersection({"host/python", "host/matlab"}):
+    if "host/python" in owners:
         owners.add("host")
     return [name for name in CONTRACTS if str(Path(name).parent) in owners]
+
+
+def removed_hosts(base):
+    """Classify deleted drivers without accepting unknown new source roles."""
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", base+"^{commit}"], cwd=ROOT
+    ).decode().strip()
+    names = subprocess.check_output(
+        ["git", "diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", revision, "--", "host/"],
+        cwd=ROOT,
+    ).decode().split("\0")
+    return {name for name in names if name and not (ROOT / name).exists()}
 
 
 def changes(base):

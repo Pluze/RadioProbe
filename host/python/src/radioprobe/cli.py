@@ -6,7 +6,7 @@ from serial import SerialException
 from . import Device
 from .connectivity import compare
 from .monitor import monitor
-from .advertising import decode_ad
+from .advertising import decode_sample
 
 
 def main():
@@ -70,15 +70,7 @@ def main():
                         capabilities = frame.get("capabilities")
                         if not isinstance(capabilities, list):
                             raise RuntimeError("Missing firmware capabilities")
-                    if op == "ble.scan" and frame.get("type") == "sample":
-                        frame["name"] = bytes.fromhex(frame["name_hex"]).decode("utf-8", "replace")
-                    if op == "ble.raw" and frame.get("type") == "sample":
-                        frame["advertising"] = decode_ad(frame["adv_hex"])
-                        frame["response"] = decode_ad(frame["rsp_hex"])
-                    if op == "ble.ext" and frame.get("type") == "sample" and frame["data_status"] == 0:
-                        frame["fields"] = decode_ad(frame["data_hex"], extended=True)
-                    if op == "gatt.read" and frame.get("type") == "sample":
-                        frame["value"] = bytes.fromhex(frame["value_hex"]).decode("utf-8", "replace")
+                    decode_sample(op, frame)
                     print(json.dumps(frame), flush=True)
     except (OSError, SerialException, RuntimeError, ValueError, TimeoutError) as exc:
         print(str(exc), file=sys.stderr)

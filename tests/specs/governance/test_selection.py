@@ -6,10 +6,16 @@ from catalog import select, validate_catalog
 
 
 class SelectionTests(unittest.TestCase):
-    def test_wire_changes_reach_both_clients(self):
+    def test_wire_changes_reach_python_and_firmware(self):
         plan = select(["docs/reference/serial-protocol.md"])
-        for owner in ("host/python/", "host/matlab/", "hardware/"):
+        for owner in ("host/python/", "hardware/"):
             self.assertTrue(any(name.startswith(owner) for name in plan))
+
+    def test_only_deleted_drivers_get_legacy_coverage(self):
+        path = "host/retired/client.py"
+        with self.assertRaises(ValueError):
+            select([path])
+        self.assertIn("host/python/test_tools.py", select([path], {path}))
 
     def test_manual_change_requires_no_device(self):
         plan = select(["docs/use/setup.md"])
@@ -54,7 +60,7 @@ class SelectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"environment"):
                 validate_catalog()
 
-    def test_move_and_cancelled_index_change_reach_both_hosts(self):
+    def test_move_and_cancelled_index_change_reach_driver_and_studio(self):
         import subprocess
         from unittest.mock import patch
         import catalog
@@ -74,20 +80,19 @@ class SelectionTests(unittest.TestCase):
             git("add",".")
             file.write_text("original")
             self.assertIn("host/python/old.py", catalog.changes("HEAD"))
-            new = root/"host/matlab/new.m"
+            new = root/"host/python/assets/new.js"
             new.parent.mkdir()
             file.rename(new)
             paths = catalog.changes("HEAD")
-            self.assertEqual(paths, ["host/matlab/new.m","host/python/old.py"])
+            self.assertEqual(paths, ["host/python/assets/new.js","host/python/old.py"])
             chosen = select(paths)
             self.assertIn("host/python/test_studio.py",chosen)
-            self.assertIn("host/matlab/guiJourney.m", chosen)
-            self.assertIn("hardware/device_contract.py",select(["host/matlab/new.m"]))
+            self.assertIn("host/test_parity.py", chosen)
+            self.assertIn("hardware/device_contract.py",select(["host/python/assets/new.js"]))
 
     def test_delivery_units_and_execution_profiles(self):
         from catalog import CONTRACTS
         for spec, env in {"hardware/test_image.py":"headless", "hardware/device_contract.py":"connected",
-                          "hardware/repeated_jobs.py":"connected", "host/serialParity.m":"matlab",
-                          "host/test_parity.py":"headless","host/python/test_studio.py":"headless",
-                          "host/matlab/guiJourney.m":"connected-gui"}.items():
+                          "hardware/repeated_jobs.py":"connected",
+                          "host/test_parity.py":"headless","host/python/test_studio.py":"headless"}.items():
             self.assertEqual(CONTRACTS[spec][1],env)

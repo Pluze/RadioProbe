@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlsplit, parse_qs
 
 from .recording import Studio, MODES, RUN, stamp
+from .tools import OPERATIONS, measure
 from .signals import periodicity
 from .connectivity import experiment
 from .bulletins import Bulletins
@@ -48,6 +49,11 @@ class Handler(Lab):
                 return self.reply((ASSETS/"sdr.html").read_bytes(),mime="text/html")
             if url.path=="/studio":
                 return self.reply((ASSETS/"studio.html").read_bytes(),mime="text/html")
+            if url.path == "/tools/catalog":
+                return self.reply(OPERATIONS)
+            if url.path in ("/tools", "/tools.js", "/tools.css"):
+                page = ASSETS / ("tools.html" if url.path == "/tools" else url.path[1:])
+                return self.reply(page.read_bytes(), mime=mimetypes.guess_type(page.name)[0])
             if url.path in ("/wifi", "/wifi.js"):
                 page = ASSETS / ("wifi.html" if url.path == "/wifi" else "wifi.js")
                 return self.reply(page.read_bytes(), mime=mimetypes.guess_type(page.name)[0])
@@ -82,6 +88,8 @@ class Handler(Lab):
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError("Expected a JSON object")
+            if url.path == "/tools":
+                return self.reply(measure(studio, data))
             if url.path == "/wifi":
                 return self.reply(experiment(studio, data.get("action"), data))
             if url.path == "/reports":

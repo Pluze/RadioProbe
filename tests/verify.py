@@ -4,7 +4,7 @@ import hashlib
 import uuid
 import json
 import os
-from catalog import CONTRACTS, SPECS, changes, select, validate_catalog
+from catalog import CONTRACTS, SPECS, changes, removed_hosts, select, validate_catalog
 from pathlib import Path
 import re
 import shutil
@@ -50,14 +50,14 @@ if args.port is not None and not re.fullmatch(r"[a-zA-Z0-9_./-]+", args.port):
     parser.error("Invalid serial port")
 validate_catalog()
 inputs = changes(args.base) if args.base else None
-selected = select(inputs) if inputs is not None else list(CONTRACTS)
+selected = select(inputs, removed_hosts(args.base)) if inputs is not None else list(CONTRACTS)
 plan = []
 for spec in selected:
     contract, environment = CONTRACTS[spec]
     disposition = "selected"
     if args.offline and environment not in {"headless", "native"}:
         disposition = "outside-offline-profile"
-    elif not args.port and environment in {"connected", "connected-gui"}:
+    elif not args.port and environment == "connected":
         disposition = "requires-device"
     plan.append(dict(spec=spec, contract=contract, environment=environment, disposition=disposition))
 if args.plan:
@@ -69,7 +69,6 @@ arduino = shutil.which("arduino-cli") or "/Applications/Arduino IDE.app/Contents
 run_id = uuid.uuid4().hex
 candidate = identity()
 stages = []
-matlab = "addpath('tests','host/matlab','tests/specs/host','tests/specs/host/matlab'); matlabSourceCheck;"
 for item in plan:
     name = item["spec"]
     contract, environment = CONTRACTS[name]
@@ -83,10 +82,6 @@ for item in plan:
         stages.append(("Build framing test", ["c++", "-std=c++17", "-Ihardware/xiao-esp32c6/RadioProbe",
                                              str(SPECS / name), "-o", binary]))
         stages.append((contract, [binary]))
-    elif environment in {"matlab", "hidden-gui"}:
-        matlab += f" {Path(name).stem};"
-    elif environment == "connected-gui":
-        matlab += f" {Path(name).stem}('{args.port}');"
     elif environment == "connected":
         stages.append((contract, [sys.executable, str(SPECS / name), args.port]))
 if not args.offline:
@@ -95,9 +90,8 @@ if not args.offline:
                       "esp32:esp32:XIAO_ESP32C6:PartitionScheme=huge_app,CDCOnBoot=default",
                       "--build-path", str(root / "artifacts/build"), "hardware/xiao-esp32c6/RadioProbe"]))
         stages.insert(1, ("Firmware preflight", [sys.executable, "tests/check_image.py"]))
-    if any(item["environment"] in {"matlab", "hidden-gui", "connected-gui"} and
-           item["disposition"] == "selected" for item in plan):
-        stages.append(("MATLAB source and GUI", ["matlab", "-batch", matlab]))
+
+
 def execute(command, report):
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, [root/"tests",root/"host/python/src"])))
     env.pop("PYTHONOPTIMIZE", None)

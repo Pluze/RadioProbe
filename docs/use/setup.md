@@ -1,6 +1,6 @@
 # Setup and first survey
 
-<!-- page-id: setup | type: task | audience: operator | summary: Build the pinned firmware and run either native host. -->
+<!-- page-id: setup | type: task | audience: operator | summary: Build the pinned firmware and run Python and Web Studio. -->
 
 ## Build
 
@@ -43,11 +43,6 @@ ownership. HWCDC teardown can drive the USB data pins low.
     .venv/bin/radioprobe --port PORT system.info wifi.scan ble.observe
     .venv/bin/python host/python/examples/survey.py PORT
 
-In MATLAB from the project root:
-
-    addpath('host/matlab','host/matlab/examples')
-    samples = survey("PORT")
-
 Replace PORT with the USB serial device. Close the first host before opening
 another. For a phone test send sensor.start, connect a BLE client to RadioProbe
 Demo and subscribe to characteristic 2A6E; issue sensor.stop when finished.
@@ -58,15 +53,11 @@ The sketch uses the USB Serial/JTAG driver included with Arduino-ESP32. Disable 
 
 ## Detailed BLE survey
 
-Select Scan BLE details (4 s) in radioProbeGUI or run:
+Choose ble.scan in [Studio Tools](control-panel.md) or run:
 
     .venv/bin/radioprobe --port PORT system.info ble.scan
 
-This requests scan responses without pairing. The GUI sorts by signal strength
-and shows the advertised name or a temporary tag. Apple, Google and Microsoft
-labels reflect Bluetooth SIG company or service assignments, not verified models.
-The CLI includes both name bytes and decoded text. Observe BLE (2 s) remains
-passive and returns a count only.
+This requests scan responses without pairing. The CLI includes name bytes and decoded text. Use ble.observe for a passive two-second count.
 
 ## Packet details and channel energy
 
@@ -185,18 +176,6 @@ at slightly different times. These edge rounds are counted separately.
 An unpaired round or a failure limited to one path breaks the comparison.
 These are observed start times and recovery bounds, without a causal claim.
 
-For MATLAB, open the port with one client at a time. To add the gateway
-measurement, check for `wifi.path` and use it in place of `wifi.check`.
-Optionally assign `target.channel = 6` before running that operation.
-
-    board = radioprobe.Device("PORT");
-    info = board.run("system.info");
-    assert(any(strcmp(info{1}.capabilities,'wifi.check')))
-    bytes = unicode2native('Lab','UTF-8');
-    target = struct('ssid_hex',lower(reshape(dec2hex(bytes,2).',1,[])),'samples',120);
-    frames = board.run("wifi.check",@disp,target);
-    clear board
-
 The [protocol](../reference/serial-protocol.md#independent-wi-fi-check)
 defines the two fixed addresses, units and errors. A successful handshake
 does not prove DNS, TLS or captive portal access. Simultaneous failures on
@@ -217,12 +196,13 @@ retain that name.
 
     .venv/bin/radioprobe --port PORT --sense-ssid Lab wifi.sense
 
-Python and MATLAB expose the raw [fixed windows](../reference/serial-protocol.md#wifisense).
-A MATLAB session can read them with the following calls.
+To collect raw [fixed windows](../reference/serial-protocol.md#wifisense) in Python:
 
-    board = radioprobe.Device("PORT");
-    frames = board.run("wifi.sense",[],struct("ssid_hex","4c6162"));
-    clear board
+    from radioprobe import Device
+    with Device("PORT") as board:
+        info, = board.run("system.info")
+        if "wifi.sense" in info["capabilities"]:
+            frames = list(board.run("wifi.sense", ssid_hex="Lab".encode().hex()))
 
 Python and Studio normalize each window by mean magnitude, interpolate
 short gaps on the board clock and compare shape changes with a robust

@@ -45,3 +45,17 @@ def decode_ad(hex_bytes, *, extended=False):
             field["tx_dbm"] = int.from_bytes(raw, "little", signed=True)
         fields.append(field)
     return fields
+
+
+def decode_sample(op, frame):
+    """Add human-readable BLE fields without discarding wire bytes."""
+    if op == "ble.scan" and frame.get("type") == "sample":
+        frame["name"] = bytes.fromhex(frame["name_hex"]).decode("utf-8", "replace")
+    if op == "ble.raw" and frame.get("type") == "sample":
+        frame["advertising"] = decode_ad(frame["adv_hex"])
+        frame["response"] = decode_ad(frame["rsp_hex"])
+    if op == "ble.ext" and frame.get("type") == "sample" and frame["data_status"] == 0:
+        frame["fields"] = decode_ad(frame["data_hex"], extended=True)
+    if op == "gatt.read" and frame.get("type") == "sample":
+        frame["value"] = bytes.fromhex(frame["value_hex"]).decode("utf-8", "replace")
+    return frame

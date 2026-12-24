@@ -50,7 +50,7 @@ Host cancellation and serial disconnection do not undo previously applied state.
 
 ## Host behavior
 
-Both native clients reject requests exceeding the byte limit before writing. A system.info result must declare protocol 1. A cancelled job raises an error in run; low-level receive returns the terminal frame for callers managing their own jobs. For a CLI sequence, place system.info first so a protocol mismatch stops subsequent commands.
+The Python driver rejects requests exceeding the byte limit before writing. A system.info result must declare protocol 1. A cancelled job raises an error in run; low-level receive returns the terminal frame for callers managing their own jobs. For a CLI sequence, place system.info first so a protocol mismatch stops subsequent commands.
 
 The optional system.info fields free_heap_bytes, min_heap_bytes and
 largest_block_bytes report current free internal heap, the low-water mark
@@ -278,8 +278,8 @@ passive operations. Scheduled experiments and replay are host workflows.
 
 ### Native client acceptance
 
-The bounded run methods accept one result for system.info or job.cancel.
-For radio jobs they require one accepted frame before any sample, contiguous
+The bounded run method accepts one result for system.info or job.cancel.
+For radio jobs it requires one accepted frame before any sample, contiguous
 integer sample sequence numbers starting at zero and a complete terminal
 frame. Only samples for the current request count. Status errors and
 cancellations terminate the run as failures. Control traffic interleaved
@@ -378,7 +378,7 @@ Each sample has zero-based `seq`, round start `t_ms` (32-bit board uptime),
 Newer firmware includes `tcp2_offset_ms` (second start relative to
 round start) and `span_ms` (elapsed through both attempts). Both include
 time spent waiting on failures. Accept older frames without these fields.
-Round starts are approximately three seconds apart. Both hosts allow
+Round starts are approximately three seconds apart. The Python driver allows
 20 seconds plus four seconds per requested round and require the full count.
 
 Cancellation takes effect between blocking calls, including after the scan
