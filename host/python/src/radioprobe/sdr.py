@@ -20,9 +20,10 @@ RATES = {16: 6, 40: 1, 80: 0}
 SIZES = (1024, 2048, 4096, 8192, 16380)
 
 
-def settings(mhz, rate, count, bits):
+def settings(mhz, rate, count, bits, *, wide=False):
+    low, high = (1960, 2670) if wide else (2400, 2483)
     if (any(type(x) is not int for x in (mhz, rate, count, bits)) or
-            not 2400 <= mhz <= 2483 or rate not in RATES or count not in SIZES or bits not in (8, 10)):
+            not low <= mhz <= high or rate not in RATES or count not in SIZES or bits not in (8, 10)):
         raise ValueError("Invalid receiver settings")
 
 
@@ -163,7 +164,7 @@ def replay(raw):
     mhz, f = divmod(capture["core:frequency"], 1000000)
     bits = int(label[2])
     iq = np.frombuffer(files["burst/burst.sigmf-data"], dtype="<c8")
-    settings(mhz, rate, len(iq), bits)
+    settings(mhz, rate, len(iq), bits, wide=label[1]=="C6SDR")
     if (r or f or not np.isfinite(iq).all() or np.max(np.abs(iq.real)) > 1
             or np.max(np.abs(iq.imag)) > 1):
         raise ValueError("Invalid recording")
@@ -220,10 +221,14 @@ class Receiver:
             time.sleep(.25)
             self.stream.reset_input_buffer()
             nonce = ("SYNC "+str(secrets.randbits(48))).encode()
-            self.write(nonce.decode())
+            retry = 0.0
             end = time.monotonic()+3
             data = bytearray()
             while time.monotonic()<end and len(data)<65536:
+                # The USB device can enumerate before the receiver starts.
+                if time.monotonic() >= retry:
+                    self.write(nonce.decode())
+                    retry = time.monotonic()+.45
                 data.extend(self.stream.read_until(b"\n", 512))
                 if data.endswith(nonce+b"\n"):
                     break
@@ -250,7 +255,7 @@ class Receiver:
                 self.stream.close()
 
     def capture(self, mhz, rate, count, bits):
-        settings(mhz, rate, count, bits)
+        settings(mhz, rate, count, bits, wide=True)
         if not self.stream.is_open:
             self.connect()
         try:

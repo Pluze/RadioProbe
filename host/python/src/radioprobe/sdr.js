@@ -178,6 +178,7 @@ fetch("/mode").then(r=>r.json()).then(mode=>{
     hardware=mode.hardware;integrated=mode.integrated;
     for(const id of ["nav","air","check","ringPanel"])$(id).hidden=!integrated;
     if(integrated){$("mhz").min=2412;$("mhz").max=2462;$("mhz").step=5;}
+    else if(hardware){$("mhz").min=1960;$("mhz").max=2670;}
     put("mode",hardware?"USB · IQ RECEIVER":"SYNTHETIC DEMO");
     lock(false);
     if(!hardware)capture(false);
@@ -844,6 +845,10 @@ async function inspectLTE(kind,file){
             if(r.status==="candidate")parts.push(r.duplex+" · PCI candidate "+r.pci,"SSS score "+r.sss_score,
                 "SSS subframe "+r.sss_subframe,r.repeated?"Repeated at 5 ms":"Single observation");
             else parts.push("PSS only · no reliable PCI");
+            if(r.sss_samples)parts.push("Partial SSS · "+r.sss_samples+"/128 samples");
+            if(r.crs)parts.push("CRS "+r.crs.status+" · "+r.crs.symbols+" symbols · "+r.crs.score);
+            if(r.pbch)parts.push(r.pbch.status==="crc_ok"?
+                "PBCH CRC passed · "+r.pbch.rb+" RB · SFN "+r.pbch.sfn+" · "+r.pbch.ports+" ports":"PBCH "+r.pbch.status);
         }
         put("lteResult",parts.join(" · "));
     }catch(e){if(token===lteRevision)put("lteResult",e.message);}

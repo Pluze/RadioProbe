@@ -112,7 +112,7 @@ receiver after stopping any other process on port 8766.
 
     .venv/bin/python -m radioprobe.sdr_lab --port PORT
 
-Choose 2400 to 2483 MHz center frequency, 16, 40 or 80 MS/s, a sample
+Choose an integer center frequency from 1960 to 2670 MHz, 16, 40 or 80 MS/s, a sample
 count and 8 or 10 bits per axis. Select Single burst to check reception.
 Start repeats bursts. Stop waits for the pending transaction to finish
 and closes USB. Idle USB is released after about four seconds. Refreshing
@@ -245,8 +245,27 @@ coarse and fine frequency correction, then compares both SSS half-frames
 for normal cyclic prefix FDD and TDD. See [TS 36.211 section 6.11](https://www.etsi.org/deliver/etsi_ts/136200_136299/136211/09.00.00_60/ts_136211v090000p.pdf).
 PSS alone gives timing and a group member. A consistent SSS gives a PCI
 candidate (0–503). Repetition checks the opposite half-frame 5 ms later.
-Scores measure correlation. A PCI can be reused. There is no PBCH validation,
-subscriber decoding or transmission.
+Scores measure correlation. A PCI can be reused. No subscriber decoding or transmission is performed.
+
+The standalone ESP-SDR driver and its C6SDR SigMF files support the wider
+tuning range. A successful frequency command confirms the request only.
+The PLL may fail to lock. Use 16 MS/s and 16,380 pairs for LTE. Capture a
+new burst if the required symbols lie outside the window.
+
+For FDD, the analyzer compares port-zero cell-specific reference signals
+(CRS) across available symbols. A score of at least 0.35 over two or more
+pilot symbols is labeled consistent. This is a heuristic. A clipped SSS
+needs at least 88 usable samples, a unique correlation peak and consistent
+CRS. For subframe zero with four complete PBCH symbols and consistent CRS,
+the decoder tries one, two and four antenna ports and all four frame phases.
+Only a CRC pass with a valid bandwidth code reports resource blocks and
+system frame number. Check independent captures before relying on one pass.
+TDD supports synchronization only.
+
+The standalone C6 spectrum mode can rotate two banks while reducing data
+to FFT frames. Skipped processing work can coexist with zero USB frame
+drops. This mode cannot export continuous raw IQ. The integrated sketch
+retains its single reserved bank to protect live Bluetooth state.
 
 The integrated C6 channel selector spans 2412–2462 MHz. Sample rate alone
 cannot establish RF passband coverage. At 16 MS/s even 16,380 pairs cover
