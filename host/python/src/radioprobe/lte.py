@@ -52,6 +52,21 @@ def _secondary(x, pos, n2, hz):
     primary, codes = _codes(n2)
     channel = bins(pos)*primary.conj()
     candidates = []
+    # A burst may start within the preceding FDD SSS. Compare only the
+    # observed tail against each channel-shaped template, then require CRS.
+    if 101 <= pos < 137:
+        begin = 137-pos+4
+        grid = np.zeros((len(codes), N), complex)
+        grid[:, BINS] = codes*channel
+        model = np.fft.ifft(grid)[:, begin:]
+        obs = x[4:pos-9]*np.exp(-2j*np.pi*hz*np.arange(4, pos-9)/FS)
+        norm = np.linalg.norm(model, axis=1)*np.linalg.norm(obs)
+        scores = abs(np.einsum("ij,j->i", model.conj(), obs))/np.maximum(norm, 1e-12)
+        runner, i = map(int, np.argsort(scores)[-2:])
+        if scores[i] >= .7 and scores[i]-scores[runner] >= .18:
+            return dict(pci=3*(i%168)+n2, nid1=i%168, duplex="FDD",
+                        sss_subframe=5*(i//168), sss_samples=len(obs),
+                        sss_score=round(float(scores[i]), 4))
     for mode, gap in (("FDD",137), ("TDD",412)):
         if pos < gap:
             continue
@@ -122,7 +137,13 @@ def inspect(iq, sample_rate=FS, offset_hz=0):
             continue
         hit = dict(sample=pos, time_us=round(pos*1e6/FS,2), nid2=n2,
                    residual_hz=round(hz,1), pss_score=round(strength,4))
-        hit.update(_secondary(x,pos,n2,hz) or {})
+        secondary = _secondary(x,pos,n2,hz) or {}
+        if secondary.get("duplex") == "FDD":
+            from .broadcast import validate
+            secondary.update(validate(x, pos, hz, secondary["pci"], secondary["sss_subframe"]))
+            if "sss_samples" in secondary and secondary["crs"]["status"] != "consistent":
+                secondary = {}
+        hit.update(secondary)
         hits.append(hit)
     cells = [h for h in hits if "pci" in h]
     if not cells:

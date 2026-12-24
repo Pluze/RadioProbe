@@ -98,6 +98,18 @@ class SDRTests(TestCase):
         stream.bad = False
         self.assertEqual(self.rx.capture(2442,16,1024,8).spectrum()["peak"],2446)
 
+    @patch("radioprobe.sdr.time.sleep")
+    def test_standalone_wide_only(self, _):
+        from radioprobe.sdr import unified_capture
+        for f in (1960, 2150, 2670):
+            b = self.rx.capture(f, 16, 1024, 10)
+            self.assertEqual(replay(b.archive()).mhz, f)
+            with self.assertRaises(ValueError):
+                unified_capture(None, f, 16, 1024, 10)
+        for f in (1959, 2671, 2150.5):
+            with self.assertRaises(ValueError):
+                self.rx.capture(f, 16, 1024, 10)
+
     def test_bounds(self):
         self.assertEqual(unpack(bytes([128,128]),8)[0],-1+1j)
         for cfg in [(2399,16,1024,8),(2442,20,1024,8),(2442,40,16384,8),(2442,40,1024,True)]:
@@ -430,3 +442,57 @@ class LTEDownlinkTests(TestCase):
                 inspect(invalid)
         with self.assertRaises(ValueError):
             inspect(x,offset_hz=950000)
+
+    def test_short_fdd_needs_pilots(self):
+        from radioprobe.lte import _codes, _symbol, inspect
+        from radioprobe.broadcast import pilots
+        x = np.zeros(1900, complex)
+        p, s = _codes(1)
+        x[:100] = _symbol(s[13])[-100:]
+        x[109:237] = _symbol(p)
+        self.assertEqual(inspect(x)["status"], "pss_only")
+        for l in (0, 4):
+            k, ref = pilots(40, 1, l)
+            grid = np.zeros(128, complex)
+            grid[np.r_[-36:0, 1:37][k]] = ref
+            t = 247+137*l
+            x[t:t+128] = np.fft.ifft(grid, norm="ortho")
+        result = inspect(x)
+        self.assertEqual((result["pci"], result["sss_samples"]), (40, 96))
+        self.assertEqual(result["crs"]["status"], "consistent")
+        self.assertEqual(result["pbch"]["status"], "unverified")
+
+    def test_pbch_known_payload(self):
+        from binascii import crc_hqx
+        from radioprobe.broadcast import decode, gold, pilots
+        # Independent forward encoder for a 50 RB MIB and SFN high byte 37.
+        payload = ((3 << 21) | (37 << 10)).to_bytes(3, "big")
+        for ports in (1, 2, 4):
+            check = crc_hqx(payload, 0) ^ {1: 0, 2: 65535, 4: 0x5555}[ports]
+            bits = np.unpackbits(np.frombuffer(payload+check.to_bytes(2, "big"), dtype="u1"))
+            order = [1,17,9,25,5,21,13,29,3,19,11,27,7,23,15,31,
+                     0,16,8,24,4,20,12,28,2,18,10,26,6,22,14,30]
+            encoded = []
+            for poly in (0o133, 0o171, 0o165):
+                stream = [sum(int(bits[i-j])*int(tap) for j,tap in
+                              enumerate(format(poly, "07b"))) % 2 for i in range(40)]
+                encoded.extend(stream[c+r-24] for c in order for r in (0,32) if c+r >= 24)
+            chips = (1-2*np.tile(encoded, 4))*gold(7, 480, 960)
+            z = (chips[::2]+1j*chips[1::2])/np.sqrt(2)
+            grid = np.zeros((4, 72), complex)
+            gains = [1, 2j, -1j, .75]
+            for port in range(ports):
+                k, ref = pilots(7, 1, port//2, port)
+                grid[port//2, k] = ref*gains[port]
+            if ports > 1:
+                for i in range(0, len(z), 2):
+                    a, b = (0, 1) if ports == 2 else ((0, 2) if i%4 == 0 else (1, 3))
+                    v, w = z[i:i+2]
+                    z[i] = gains[a]*v-gains[b]*w.conjugate()
+                    z[i+1] = gains[a]*w+gains[b]*v.conjugate()
+            grid[0:2, np.arange(72)%3 != 1] = z[:96].reshape(2,48)
+            grid[2:] = z[96:].reshape(2,72)
+            self.assertEqual(decode(grid, 7), dict(status="crc_ok", ports=ports, rb=50, sfn=150))
+            grid[2:] = 0
+            grid[:2, np.arange(72)%3 != 1] = 0
+            self.assertEqual(decode(grid, 7)["status"], "unverified")
