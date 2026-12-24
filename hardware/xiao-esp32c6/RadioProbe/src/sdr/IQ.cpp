@@ -1,4 +1,15 @@
 #include "IQPair.h"
+#include "Dual.h"
+bool dualMemory();
+bool rotateBanks(uint32_t);
+extern "C" void phy_set_freq(unsigned, int);
+extern "C" unsigned rom_chip_i2c_readReg(unsigned,unsigned,unsigned);
+extern "C" void rom_chip_i2c_writeReg(unsigned,unsigned,unsigned,unsigned);
+extern "C" void rom_pbus_xpd_tx_off();
+extern "C" void ram_stop_tx_tone(unsigned);
+extern "C" void pbus_workmode();
+extern "C" void ram_pbus_xpd_rx_on(unsigned);
+extern "C" void set_rxclk_en(unsigned);
 // C6 receive-only burst and rolling buffer. Register map and lane format documented by ESPARGOS
 // (esp-sdr, docs/how-it-works.md). Use the Wi-Fi driver for channel and power.
 #include "../core/RadioJobs.h"
@@ -28,9 +39,11 @@ constexpr unsigned ringSize = 16384, mask = ringSize-1;
 struct Window {
   unsigned first=0, elapsed=0, probes=0, stalls=0, cursor=0;
   bool frozen=false;
+  dual::Span a,b;
 };
 
-// Use only bank 2. Bank 1 contains live Bluetooth state on this image.
+volatile uint32_t *const other = reinterpret_cast<volatile uint32_t *>(0x40820000);
+// Rolling snapshots use only bank 2.
 // While the modem owns the bank, read only its index register, never the data.
 bool rolling(const Job &job, uint32_t divider, Window &window) {
   constexpr uintptr_t index = 0x600a9008;
@@ -65,7 +78,9 @@ bool rolling(const Job &job, uint32_t divider, Window &window) {
 // Restore the previous clock, lane, trigger and memory configuration on timeout too.
 bool snapshot(const Job &job, Window &window) {
   const unsigned rate=job.rate, count=job.count;
-  const unsigned limit=job.duration ? ringSize : count;
+  const bool paired=count==dual::count;
+  if (paired && (!dualMemory() || rate!=16 || job.duration || !job.packedIQ)) return false;
+  const unsigned limit=job.duration || paired ? ringSize : count;
   Field setup[] = {
     {0x600a9804, UINT32_MAX, UINT32_MAX},
     {0x600a9814, 0x7ffff, 0x7ffff},
@@ -79,6 +94,7 @@ bool snapshot(const Job &job, Window &window) {
   const uint32_t request = count | ((rate == 16 ? 3u : rate == 40 ? 1u : 0u) << 15);
   const uint32_t run = request | BIT(31);
   for (unsigned i=0; i<=limit; ++i) samples[i] = marker;
+  if (paired) for (unsigned i=0;i<ringSize;++i) other[i]=marker;
   for (auto &f : setup) {
     f.before = REG_READ(f.address);
     REG_WRITE(f.address, (f.before & ~f.mask) | f.value);
@@ -86,7 +102,9 @@ bool snapshot(const Job &job, Window &window) {
   __asm__ volatile("fence rw,rw" ::: "memory");
   (void)REG_READ(owner);
   bool done;
-  if (job.duration) {
+  if (paired) {
+    done=rotateBanks(setup[6].before);
+  } else if (job.duration) {
     done = rolling(job, request & (3u<<15), window);
   } else {
     const uint32_t sequence[] = {request | BIT(18), run, run | BIT(19), run};
@@ -103,17 +121,45 @@ bool snapshot(const Job &job, Window &window) {
   __asm__ volatile("fence rw,rw" ::: "memory");
   (void)REG_READ(owner);
   if (!done || samples[limit] != marker) return false;
+  if (paired)
+    return dual::identify(samples,window.a) && dual::identify(other,window.b) &&
+           dual::joined(window.a,window.b);
   for (unsigned i=0; i<limit; ++i) if (samples[i]==marker) return false;
   return true;
 }
 
 const char *receive(const Job &job, Window &window) {
   if (esp_wifi_set_promiscuous(true)!=ESP_OK) return "iq_rx";
-  if (esp_wifi_set_channel((job.mhz-2407)/5,WIFI_SECOND_CHAN_NONE)!=ESP_OK)
+  const bool wide=job.mhz<2412 || job.mhz>2462 || (job.mhz-2412)%5;
+  if (esp_wifi_set_channel(wide ? 1 : (job.mhz-2407)/5,WIFI_SECOND_CHAN_NONE)!=ESP_OK)
     return "iq_channel";
   delay(12);
   if (cancelled == job.id) return nullptr;
-  return snapshot(job,window) ? nullptr : "iq_incomplete";
+
+  // ESP-SDR C6 LO plan. Calibrate on channel 1 and restore its divider
+  // before returning control to Wi-Fi, even if sampling fails.
+  const unsigned old=rom_chip_i2c_readReg(0x62,1,16);
+  const bool divide=job.mhz<2210;
+  const unsigned khz=job.mhz*(divide ? 1200u : 1000u);
+  if (wide) phy_set_freq(khz/1000,khz%1000);
+  ram_stop_tx_tone(1);
+  pbus_workmode();
+  rom_pbus_xpd_tx_off();
+  ram_pbus_xpd_rx_on(1);
+  set_rxclk_en(1);
+  rom_chip_i2c_writeReg(0x62,1,16,(old&~8u)|(divide ? 8u : 0u));
+  delay(4);
+  const bool ok=snapshot(job,window);
+  rom_chip_i2c_writeReg(0x62,1,16,old);
+  if (wide) phy_set_freq(2412,0);
+  if (ok) {
+    const unsigned first=window.a.length ? window.a.first : window.first;
+    bool counter=true;
+    for (unsigned i=1;i<64;++i)
+      if (((samples[(first+i)&mask]-samples[first])&0xfffff)!=i) { counter=false; break; }
+    if (counter) return "iq_counter";
+  }
+  return ok ? nullptr : "iq_incomplete";
 }
 }
 
@@ -129,6 +175,14 @@ const char *iqBurst(const Job &job) {
     snprintf(meta,sizeof(meta),",\"ring_us\":%u,\"probes\":%u,\"stalls\":%u,\"cursor\":%u,\"frozen\":%s",
              window.elapsed,window.probes,window.stalls,window.cursor,window.frozen?"true":"false");
   }
+  if (window.a.length)
+    snprintf(meta,sizeof(meta),",\"handoff\":%u,\"start_index\":%u,\"next_index\":%u",
+             window.a.length,window.a.first,window.b.first);
+  auto readPairWord=[&](unsigned i) -> uint32_t {
+    if (!window.a.length) return samples[(window.first+i)&mask];
+    return i<window.a.length ? samples[(window.a.first+i)&mask] :
+        other[(window.b.first+i-window.a.length)&mask];
+  };
   // Preserve both signed ten-bit components. No receiver metadata in the high nibble.
   const unsigned chunkSize = job.packedIQ ? (job.duration ? 112 : 128)
                                             : (job.duration ? 96 : 112);
@@ -139,8 +193,8 @@ const char *iqBurst(const Job &job) {
     const unsigned size = job.packedIQ ? n/2*5 : n*3;
     if (job.packedIQ) {
       for (unsigned j=0; j<n; j+=2) {
-        unsigned pos=window.first+off+j;
-        packIQPair(bytes+5*(j/2),samples[pos&mask],samples[(pos+1)&mask]);
+        unsigned pos=off+j;
+        packIQPair(bytes+5*(j/2),readPairWord(pos),readPairWord(pos+1));
       }
     } else for (unsigned j=0; j<n; ++j) {
       uint32_t w = samples[(window.first+off+j)&mask];

@@ -6,7 +6,7 @@
 
 Install the RadioProbe application from [setup](setup.md) once. The same
 application advertises sdr.iq and sensor.burst alongside the existing
-operations. It uses a dedicated 128 KiB memory bank for the C6 dump engine.
+operations. The C6 dump engine uses reserved sampling windows.
 Radio jobs share the worker and run one at a time. No mode change writes
 flash or changes the boot partition. Run this from the project root.
 
@@ -24,8 +24,9 @@ block and minimum free heap in KiB when available. Compare the same job
 sequence after warm-up with an unchanged boot ID. The minimum records an
 earlier low even after the job releases memory.
 
-The integrated receiver supports centers 2412 through 2462 MHz in 5 MHz
-steps. Each capture uses 16, 40 or 80 MS/s and ten-bit signed components.
+The integrated receiver accepts integer centers from 1960 to 2670 MHz
+for single bursts with iq_wide. Older firmware, rolling and stream modes
+use 2412 through 2462 MHz in 5 MHz steps. Each capture uses 16, 40 or 80 MS/s and ten-bit signed components.
 Selecting eight bits discards the two low bits on the host. Save spectrum
 exports pooled frequency intervals and maxima. Save burst exports IQ.
 Check the burst quality row before interpreting a peak. It reports
@@ -247,7 +248,7 @@ PSS alone gives timing and a group member. A consistent SSS gives a PCI
 candidate (0–503). Repetition checks the opposite half-frame 5 ms later.
 Scores measure correlation. A PCI can be reused. No subscriber decoding or transmission is performed.
 
-The standalone ESP-SDR driver and its C6SDR SigMF files support the wider
+The integrated and standalone drivers and their SigMF files support the wider
 tuning range. A successful frequency command confirms the request only.
 The PLL may fail to lock. Use 16 MS/s and 16,380 pairs for LTE. Capture a
 new burst if the required symbols lie outside the window.
@@ -264,10 +265,13 @@ TDD supports synchronization only.
 
 The standalone C6 spectrum mode can rotate two banks while reducing data
 to FFT frames. Skipped processing work can coexist with zero USB frame
-drops. This mode cannot export continuous raw IQ. The integrated sketch
-retains its single reserved bank to protect live Bluetooth state.
+drops. This mode cannot export continuous raw IQ. For a bounded raw window
+in integrated Studio select 16 MS/s, 10 bits and 28672 pairs, then Single
+burst. Python callers use unified_capture with pair20=True and wide=True.
+The worker checks the two circular spans before packing the original signed
+samples. The saved SigMF description preserves the bank boundary. The
+1.792 ms observation ends before USB transfer. Separate shots have gaps.
 
-The integrated C6 channel selector spans 2412–2462 MHz. Sample rate alone
-cannot establish RF passband coverage. At 16 MS/s even 16,380 pairs cover
-only 1.024 ms. A missed peak is inconclusive. Never concatenate disconnected
-bursts to check repetition. Use a suitably tuned receiver for live LTE IQ.
+Single-bank captures still support up to 16,380 pairs. Neither length
+guarantees a 5 ms LTE repetition. Sample rate cannot establish RF passband
+coverage. Never concatenate disconnected captures to check repetition.

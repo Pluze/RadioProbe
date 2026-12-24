@@ -23,7 +23,7 @@ const char *fixedCsi(const Job &job);
 const char *csiSurvey(int id);
 bool resolvePeer(const char *tag, uint8_t *addr, uint8_t &type);
 const char *gattRead(const Job &job);
-void installGapHandler();
+bool installGapHandler();
 int gatewayEcho(int id);
 const char *checkLink(const Job &job);
 

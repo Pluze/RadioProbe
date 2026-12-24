@@ -87,7 +87,7 @@ class Lab(BaseHTTPRequestHandler):
         try:
             receiver = self.server.receiver
             size = int(self.headers.get("Content-Length",0))
-            if not 0<size<=160000:
+            if not 0<size<=(245760 if self.path in ("/lte","/replay") else 160000):
                 raise ValueError("Invalid request length")
             self.connection.settimeout(3)
             raw = self.rfile.read(size)

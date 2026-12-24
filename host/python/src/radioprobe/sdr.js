@@ -70,7 +70,8 @@ function draw(b,replay){
         put("ringInfo",(meta.frozen?"Manual":"Timed")+" freeze · "+(meta.ring_us/1000).toFixed(1)+" ms armed · "+
             meta.probes+" pointer checks · "+meta.stalls+" unchanged · "+b.count.toLocaleString()+" samples retained ("+
             (100*b.count/estimated).toFixed(4)+"% of nominal samples)");
-    }else put("ringInfo","");
+    }else if(b.banks)put("ringInfo","Continuous window · verified bank boundary at pair "+b.banks.handoff);
+    else put("ringInfo","");
     const link=b.link||{};
     $("cloud").hidden=!link.points;
     if(link.points){
@@ -166,7 +167,7 @@ $("file").onchange=async()=>{
     if(!file||busy)return;
     lock(true);
     try{
-        if(file.size>160000)throw Error("Recording too large");
+        if(file.size>245760)throw Error("Recording too large");
         const b=await post("/replay",file);
         controls.forEach(k=>{$(k).value=b[k];});
         reset();draw(b,true);put("fps","—");status("Replay · one recorded burst");
@@ -177,8 +178,14 @@ lock(true);
 fetch("/mode").then(r=>r.json()).then(mode=>{
     hardware=mode.hardware;integrated=mode.integrated;
     for(const id of ["nav","air","check","ringPanel"])$(id).hidden=!integrated;
-    if(integrated){$("mhz").min=2412;$("mhz").max=2462;$("mhz").step=5;}
+    if(integrated){
+        $("mhz").min=1960;$("mhz").max=2670;$("mhz").step=1;
+        $("count").add(new Option("28672 · dual · 16 MS/s · 10 bit","28672"));
+    }
     else if(hardware){$("mhz").min=1960;$("mhz").max=2670;}
+    $("count").addEventListener("change",()=>{
+        if($("count").value==="28672"){$("rate").value="16";$("bits").value="10";}
+    });
     put("mode",hardware?"USB · IQ RECEIVER":"SYNTHETIC DEMO");
     lock(false);
     if(!hardware)capture(false);

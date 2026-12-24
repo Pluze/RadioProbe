@@ -496,3 +496,32 @@ class LTEDownlinkTests(TestCase):
             grid[2:] = 0
             grid[:2, np.arange(72)%3 != 1] = 0
             self.assertEqual(decode(grid, 7)["status"], "unverified")
+
+
+class DualCaptureTests(TestCase):
+    def test_boundary_and_replay(self):
+        from radioprobe.sdr import unified_capture, DUAL
+        from unittest.mock import Mock
+        board = Mock()
+        payload = (1 | (511<<10) | (512<<20) | (1023<<30)).to_bytes(5, "little")*64
+        frames = [dict(type="sample", offset=i, count=DUAL, mhz=2150, rate=16,
+                       iq=payload.hex(), crc=zlib.crc32(payload), pair20=True)
+                  for i in range(0, DUAL, 128)]
+        frames[0].update(start_index=3000, next_index=1116, handoff=14500)
+        board.run.return_value = frames+[dict(type="done",status="complete")]
+        def receive():
+            return unified_capture(board,2150,16,DUAL,10,pair20=True,wide=True)
+        b = receive()
+        self.assertEqual(b.banks["handoff"], 14500)
+        self.assertTrue(board.run.call_args.kwargs["wide"])
+        restored = replay(b.archive())
+        self.assertEqual(restored.banks, b.banks)
+        np.testing.assert_array_equal(restored.iq, np.tile([1-511j,-512+1j],DUAL//2)/512)
+        for k in ("next_index","start_index","handoff"):
+            frames[0][k] += 1
+            with self.assertRaises(ValueError):
+                receive()
+            frames[0][k] -= 1
+        for rate, bits in ((40,10),(16,8)):
+            with self.assertRaises(ValueError):
+                unified_capture(board,2150,rate,DUAL,bits,pair20=True,wide=True)

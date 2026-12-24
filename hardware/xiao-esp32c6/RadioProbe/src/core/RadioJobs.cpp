@@ -1,23 +1,17 @@
 #include "RadioJobs.h"
 #include <WiFi.h>
-#include <BLEDevice.h>
-#include <BLE2902.h>
+#include <esp_bt_main.h>
+#include <esp_bt.h>
+#include <esp32-hal-bt.h>
+#include "../ble/Demo.h"
 #include <mbedtls/sha256.h>
 
-static BLECharacteristic *temperature;
+
 static bool advertising;
 
 static bool sensor(bool enable) {
   if (enable == advertising) return true;
-  if (enable && !temperature) {
-    BLEServer *server = BLEDevice::createServer();
-    BLEService *service = server->createService(BLEUUID((uint16_t)0x181a));
-    temperature = service->createCharacteristic(BLEUUID((uint16_t)0x2a6e),
-      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
-    temperature->addDescriptor(new BLE2902());
-    service->start();
-
-  }
+  if (enable && !prepareDemo()) return false;
   if (!setDemoAdvertising(enable)) return false;
   advertising = enable;
   return true;
@@ -39,6 +33,27 @@ bool deviceTag(const uint8_t *address, char *tag) {
   return true;
 }
 
+// Retain the initialized C6 controller. Only release the Bluedroid host
+// between radio families. Never destroy controller scan state on a handoff.
+static bool startBLE() {
+  if (!btStart()) return false;
+  if (esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_UNINITIALIZED &&
+      esp_bluedroid_init()!=ESP_OK) return false;
+  if (esp_bluedroid_get_status()!=ESP_BLUEDROID_STATUS_ENABLED &&
+      esp_bluedroid_enable()!=ESP_OK) return false;
+  return installGapHandler();
+}
+
+static bool parkBLE() {
+  if (esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_ENABLED &&
+      esp_bluedroid_disable()!=ESP_OK) return false;
+  if (esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_INITIALIZED &&
+      esp_bluedroid_deinit()!=ESP_OK) return false;
+  releaseDemo();
+  return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_ENABLED ||
+         esp_bt_controller_disable()==ESP_OK;
+}
+
 void worker(void *) {
   bool bleReady = false;
   int16_t hundredths = 2000;
@@ -47,15 +62,29 @@ void worker(void *) {
     if (!xQueueReceive(jobs, &job, pdMS_TO_TICKS(500))) {
       if (advertising) {
         hundredths = hundredths >= 2200 ? 2000 : hundredths + 10;
-        temperature->setValue((uint8_t *)&hundredths, sizeof(hundredths));
-        temperature->notify();
+        updateDemo(hundredths);
       }
       continue;
     }
     bool failed = false;
     uint32_t dropped = 0;
     const char *error = nullptr;
-    if (job.operation == IQ || job.operation == StreamIQ) {
+    const bool bleJob = job.operation==BleSurvey || job.operation==BleDetails ||
+        job.operation==BleRaw || job.operation==BleExt || job.operation==BleTrend ||
+        job.operation==Gatt || job.operation==SensorStart || job.operation==SensorStop ||
+        job.operation==SensorBurst;
+    // Preserve live peripherals. An idle controller can be reinitialized
+    // without releasing Bluetooth memory permanently.
+    if (!bleJob && bleReady && !advertising && !demoConnected()) {
+      if (!parkBLE()) error="ble_release";
+      bleReady=false;
+    }
+    if (bleJob && !bleReady && !(bleReady=startBLE())) error="ble_start";
+    if (error) failed=true;
+    else if (!bleJob && (advertising || demoConnected())) {
+      error="sensor_active";
+      failed=true;
+    } else if (job.operation == IQ || job.operation == StreamIQ) {
       error = advertising ? "sensor_active" : (job.operation == IQ ? iqBurst(job) : iqStream(job));
       failed = error != nullptr;
     } else if (job.operation == Energy || job.operation == Watch || job.operation == Wpan) {
@@ -109,7 +138,6 @@ void worker(void *) {
         failed = true;
       }
     } else {
-      if (!bleReady) { BLEDevice::init("RadioProbe Demo"); installGapHandler(); bleReady = true; }
       if (job.operation == SensorBurst) {
         if (advertising) error = "sensor_active";
         else if (cancelled != job.id) {
@@ -118,8 +146,7 @@ void worker(void *) {
             uint32_t start = millis();
             for (int i=0; i<20 && cancelled!=job.id; ++i) {
               hundredths = 2000 + i*10;
-              temperature->setValue((uint8_t *)&hundredths, sizeof(hundredths));
-              temperature->notify();
+              updateDemo(hundredths);
               while (millis()-start < (i+1)*500u && cancelled!=job.id) delay(20);
             }
             if (!sensor(false)) error = "demo_stop";

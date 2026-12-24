@@ -28,6 +28,14 @@ with Device(sys.argv[1]) as board:
     for rate in (16,40,80):
         burst = unified_capture(board,2437,rate,4096,10)
         assert burst.iq.size==4096 and burst.source=="RadioProbe"
+    assert info["iq_wide"] and info["iq_dual"]
+    continuous = unified_capture(board, 2300, 16, 28672, 10, pair20=True, wide=True)
+    assert continuous.banks and len(continuous.iq)==28672
+    split = continuous.banks["handoff"]
+    for section in (continuous.iq[:split], continuous.iq[split:]):
+        assert section.real.max()>section.real.min()
+        assert section.imag.max()>section.imag.min()
+        assert not all(x == i/512 for i,x in enumerate(section[:64]))
     assert {"sdr.ring", "sdr.freeze", "sdr.stream"} <= set(info["capabilities"])
     for op, args in (("sdr.ring", dict(rate=16, count=8193)), ("sdr.stream", dict(rate=16))):
         request = board.send(op, mhz=2437, duration_ms=500, **args)
