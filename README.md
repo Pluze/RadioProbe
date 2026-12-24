@@ -2,9 +2,8 @@
 
 **0.1** · [MIT](LICENSE) · USB protocol 1 · Seeed Studio XIAO ESP32C6
 
-Measure 2.4 GHz radio activity over USB. Run a survey from Python, explore
-live readings in MATLAB, or record and replay experiments in a local browser.
-The two native clients work independently.
+Measure 2.4 GHz radio activity over USB. Run a survey from Python, explore live readings,
+and record or replay experiments in the local Web Studio.
 
 | Question | Tool |
 | --- | --- |
@@ -23,7 +22,7 @@ An absent advertisement cannot establish that a device is absent.
 
 ## Start with a configured board
 
-For board preparation and MATLAB instructions see [setup](docs/use/setup.md).
+For board preparation and Python installation see [setup](docs/use/setup.md).
 This source distribution does not certify a particular flashed image.
 With Python 3.10 or newer, replace PORT with the listed serial port.
 
@@ -35,7 +34,8 @@ With Python 3.10 or newer, replace PORT with the listed serial port.
 
 Open [Studio](http://127.0.0.1:8765) on the same computer. Use one serial
 client at a time. The [control panel guide](docs/use/control-panel.md)
-covers recording, replay and MATLAB controls.
+covers recording and replay. Open [Tools](http://127.0.0.1:8765/tools) for
+a single measurement, a board check or a JSON download.
 
 ## Project layout
 
@@ -43,21 +43,18 @@ covers recording, replay and MATLAB controls.
     host/python/                       Installable Python driver and CLI
       src/radioprobe/                  Package implementation
       examples/survey.py               Python host demo
-    host/matlab/                       MATLAB path root
-      +radioprobe/                     MATLAB package
-      examples/survey.m                 MATLAB host demo
-    docs/reference/serial-protocol.md            Shared wire contract for all languages
+    docs/reference/serial-protocol.md   USB protocol and units
     tests/specs/                       Contracts grouped by product owner
     agents/examples/                   Ready-to-run agent scenarios
     .agents/skills/radioprobe/          Discoverable operating skill
     artifacts/                         Local builds and measurements
     local/backups/                     Private verified board recovery images
 
-To build the firmware or connect either host, follow [setup and first survey](docs/use/setup.md).
+To build the firmware or connect Python or Web Studio, follow [setup and first survey](docs/use/setup.md).
 
 See [protocol](docs/reference/serial-protocol.md) and [agent skill](.agents/skills/radioprobe/SKILL.md).
 
-[MATLAB control panel](docs/use/control-panel.md) ·
+[Web control panel](docs/use/control-panel.md) ·
 [Engineering and validation](docs/develop/engineering.md) ·
 [Design decision](docs/changes/initial-host-contract.md)
 

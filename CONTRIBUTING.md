@@ -13,14 +13,15 @@ Run these commands from the repository root.
     .venv/bin/python tests/verify.py --offline
 
 Use [ownership and evidence](docs/develop/governance.md) to select additional
-checks. Run tests/verify.py without flags in a clean checkout with Arduino
-and MATLAB available for local build and hidden GUI coverage. That build
-replaces artifacts/build. Keep the installed board's matching build separate.
+checks. Run tests/verify.py without flags in a clean checkout with Arduino CLI
+for the local build. The build replaces artifacts/build. Keep the installed
+board's matching build separate. Follow the [browser test instructions](docs/develop/engineering.md)
+to exercise the Web controls.
 Only pass a port for an explicitly planned connected test.
 
 Open a focused pull request with a regression, updated operator documentation,
 the commands run and outstanding environments. Require CI Gate before merging.
-For a breaking USB change, update both clients, the protocol and migration
+For a breaking USB change, update the Python driver and Studio, the protocol and migration
 instructions together.
 
 ## Prepare a distribution

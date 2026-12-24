@@ -33,35 +33,20 @@ jobs:
       - run: arduino-cli core install esp32:esp32@3.2.1
       - run: arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C6:PartitionScheme=huge_app,CDCOnBoot=default --build-path artifacts/build hardware/xiao-esp32c6/RadioProbe
       - run: python3 tests/check_image.py
-  matlab:
+  web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: matlab-actions/setup-matlab@v2
+      - uses: actions/setup-python@v5
         with:
-          release: R2025a
-      - name: Provide a virtual screen for MATLAB exportapp
-        run: |
-          Xvfb -displayfd 3 -screen 0 1440x900x24 -nolisten tcp \
-            3>"$RUNNER_TEMP/display" >"$RUNNER_TEMP/xvfb.log" 2>&1 &
-          server=$!
-          for attempt in {1..20}; do
-            if read -r screen < "$RUNNER_TEMP/display" && [[ "$screen" =~ ^[0-9]+$ ]]; then
-              echo "DISPLAY=:$screen" >> "$GITHUB_ENV"
-              exit 0
-            fi
-            kill -0 "$server" || break
-            sleep 0.5
-          done
-          cat "$RUNNER_TEMP/xvfb.log"
-          exit 1
-      - uses: matlab-actions/run-command@v2
-        with:
-          command: addpath('tests','tests/specs/host','tests/specs/host/matlab','host/matlab'); matlabSourceCheck; serialParity; guiUnavailable
+          python-version: "3.12"
+      - run: python -m pip install ./host/python playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser.py
   gate:
     name: CI Gate
-    needs: [offline, firmware, matlab]
+    needs: [offline, firmware, web]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.offline.result }}" = success && test "${{ needs.firmware.result }}" = success && test "${{ needs.matlab.result }}" = success
+      - run: test "${{ needs.offline.result }}" = success && test "${{ needs.firmware.result }}" = success && test "${{ needs.web.result }}" = success

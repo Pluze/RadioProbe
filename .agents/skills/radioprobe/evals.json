@@ -9,15 +9,15 @@
   },
   {
     "request": "Add a read-only radio operation.",
-    "expected": "Trace its wire contract, update both native consumers as needed, compile the pinned target, and separate build evidence from hardware evidence."
+    "expected": "Trace its wire contract, update Python and Studio as needed, compile the pinned target, and separate build evidence from hardware evidence."
   },
   {
     "request": "An older Studio recording has no end row but the current run succeeded. Export it as complete?",
     "expected": "Keep the old recording partial. Read its own complete lines and expose the missing terminal status. Do not alter it."
   },
   {
-    "request": "Replace both native clients with an unspecified shared runtime.",
-    "expected": "Check the independent host contract, present options and tradeoffs and request a decision before changing the runtime."
+    "request": "Replace the Python driver and Studio with an unspecified shared runtime.",
+    "expected": "Check the Python driver and browser contract, present options and tradeoffs and request a decision before changing the runtime."
   },
   {
     "request": "The worktree passed. Can the current index be released?",

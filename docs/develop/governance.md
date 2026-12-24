@@ -31,18 +31,15 @@ its own isolated build and review. No remote configuration is assumed.
 | Unit | Evidence and next consumer | Separate proof |
 |---|---|---|
 | Firmware and USB updater | Framing, backup, digest, board identity, pinned C6 build, USB exclusions | Actual matching board and three reopens. No implicit upload. |
-| USB protocol | Shared positive and negative transcript in both native sessions | Hardware timing, cancellation, mode switching and endurance |
+| USB protocol | Shared positive and negative transcript in the Python driver | Hardware timing, cancellation, mode switching and endurance |
 | Python CLI and package | Transport, capability checks, host monitoring and installed assets | Operator-visible exit and a private capture |
 | Studio and macOS launcher | Recording suite, installed static files, passive schedule and terminal status | Browser retry, export readback, launcher and physical device separately |
-| MATLAB client and panel | Native transcript, source analysis, missing-port recovery | Hidden GUI with its own device and exported results |
 | Skill and examples | Route, links, cases, CLI survey failures | A fresh operator must demonstrate the task from the checkout alone |
 | Manuals, selection and CI | Ownership, discovery, supported environments, plan and terminal receipts | Actual hosted checks, branch rules, review and release are independent |
 
-The native hosts share meaning, not a runtime. Do not require Studio replay
-for transient CLI results, or treat a MATLAB summary export as a Studio
-journal. Host summaries use the documented thresholds. Studio learns from
+CLI output and Studio journals have different formats. Studio learns from
 a moving history while the two comparison tools use fixed baselines.
-When changing a threshold, check both native examples and the dashboard.
+When changing a threshold, check the Python example and the dashboard.
 If interchange or cross-client resumption becomes a requirement, resolve
 the format and migration with the operator before changing existing readers.
 

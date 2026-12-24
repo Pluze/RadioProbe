@@ -2,7 +2,7 @@
 
 <!-- page-id: engineering | type: concept | audience: maintainer | summary: Select checks and deliver a reviewed change. -->
 
-The firmware owns the physical radio. Python and MATLAB each implement
+The firmware owns the physical radio. Python implements
 the USB protocol directly. Studio separates HTTP and browser interaction
 (studio.py and static assets), experiment and journal state (recording.py),
 and signal processing (signals.py). Keep each layer testable in isolation.
@@ -10,24 +10,23 @@ and signal processing (signals.py). Keep each layer testable in isolation.
 | Change owner | Invariant | Evidence to run |
 |---|---|---|
 | Arduino | Keep serial commands responsive while a radio operation runs. Serialize conflicting radio jobs. Document units and hardware limits. | Build the pinned C6 target. Run tests/specs/hardware/device_contract.py with the intended port. Check a physical receiver when claiming over-the-air behavior. |
-| Wire contract | Stable operation names, ids, event order, units and terminal status. Additive capabilities are discoverable. Breaking changes need a protocol version and migration instructions. | Update the reference and exercise the same scenario in Python and MATLAB. Compare fields and units; RF environments may change between runs. |
+| Wire contract | Stable operation names, ids, event order, units and terminal status. Additive capabilities are discoverable. Breaking changes need a protocol version and migration instructions. | Update the reference and exercise the same scenario in Python and Studio. Compare fields and units; RF environments may change between runs. |
 | Python | Keep serial framing in Device. CLI and agent consume the same API. | Run the offline suite and CLI demo; check exit status and observable records. |
-| MATLAB | Base MATLAB owns serial access and UI. Keep hardware handles inside Device. Use data-shaped outputs; no Python, eval or shell calls in the product. | Check changed MATLAB files with checkcode. Run survey on hardware. Drive native GUI callbacks in a hidden figure and assert the presented values, including terminal actions. |
+| Web Studio | Keep USB access in Python. Render device text safely. | Test startup, failures, retry, export and compact layouts in a headless browser. |
 | Agent | Keep one discoverable operating skill with a public example. Decide success from the terminal status of each request. | Validate links and execute the example against a board. A well-formed skill alone proves only structure. |
 
 For a measurement feature specify input, observation period, units, output,
 failure semantics and an independent expected result. In protocol 1 a Wi-Fi
 timestamp marks report time. A BLE result counts distinct scan entries during
 two seconds. Tests must not hard-code a particular room's device count.
-For a regression, identify a plausible mutation the test would catch. The GUI
-journey checks populated cells after each action: accepting a request while
-retaining an empty or stale result must fail. Export the hidden native figure
-and inspect it after a UI change. Show a window only for an operator-requested
+For a regression, identify a plausible mutation the test would catch. The browser
+journey checks populated cells, failure recovery and export readback.
+Inspect the rendered view after a UI change. Show a window only for an operator-requested
 interactive session. Record manual or hardware-only limits in the handoff.
 
 ## Local checks
 
-After [setup](../use/setup.md), run `.venv/bin/python tests/verify.py` from the repository root for the offline suite including the portable C++ receiver checks, pinned board build and hidden MATLAB error-recovery check. Add `--port PORT` to exercise the installed firmware, including temperature advertising start and stop, and export the hidden Wi-Fi results. The build stage compiles only. Identify the installed image separately before claiming firmware qualification.
+After [setup](../use/setup.md), run `.venv/bin/python tests/verify.py` from the repository root for the offline suite including the portable C++ receiver checks and pinned board build. Add `--port PORT` to exercise the installed firmware, including temperature advertising start and stop. The build stage compiles only. Identify the installed image separately before claiming firmware qualification.
 
 For a focused rerun, use `.venv/bin/python tests/verify.py --offline` for source and protocol changes. The runner prints each stage, reports elapsed time every 25 seconds and fails on the first failed stage. Keep real captures under artifacts/.
 
@@ -44,15 +43,16 @@ publish, merge or change repository settings from a local task.
 
 README routes to current manuals, docs/reference owns exact protocol fields,
 docs/changes owns durable compatibility decisions, and PRs or local test
-artifacts own run evidence. Use one product version across the sketch, native hosts and source tree. Wire version changes independently.
+artifacts own run evidence. Use one product version across the sketch, Python package and source tree. Wire version changes independently.
 A release is a separate operation requiring a verified clean commit, board
 identity, tested firmware image, compatible driver versions and interactive
 acceptance. Keep original-device backups private and outside release assets.
 
 The repository workflow runs offline Python/contract and documentation checks,
-a pinned Arduino-ESP32 build, and Base MATLAB source analysis and a hidden missing-port workflow. The aggregate
-job is named CI Gate. The equivalent local MATLAB check is
-`addpath('tests'); matlabSourceCheck`. A hosted run cannot establish
+a pinned Arduino-ESP32 build, and a headless Chromium journey. The aggregate
+job is named CI Gate. To reproduce the browser job in a test environment,
+install the Python package and Playwright, run `python -m playwright install chromium`,
+then run `python tests/browser.py`. A hosted run cannot establish
 RF visibility, serial connectivity or phone-side subscriptions. Keep the
 hardware journey as a separate delivery record for these changes.
 
@@ -67,9 +67,9 @@ products. Compare the backup digest before any cleanup involving a recovery imag
 
 ## Select evidence from a change
 
-Run `.venv/bin/python tests/verify.py --base main --plan` from a task branch to inspect the impact of staged, unstaged, untracked and committed changes. Omit `--plan` to execute. The catalog selects by product owner and records the contract and environment separately. Protocol changes select both hosts and the connected board. Manual-only changes select governance checks. Unclassified changes or missing specifications stop planning. A plan describes required evidence; a pending connected check still needs the device.
+Run `.venv/bin/python tests/verify.py --base main --plan` from a task branch to inspect the impact of staged, unstaged, untracked and committed changes. Omit `--plan` to execute. The catalog selects by product owner and records the contract and environment separately. Protocol changes select Python and Studio and the connected board. Manual-only changes select governance checks. Unclassified changes or missing specifications stop planning. A plan describes required evidence; a pending connected check still needs the device.
 
-Both clients consume the same synthetic transcript under tests/specs/host. It checks reported units, cancellation, version mismatch, a busy response and a subsequent successful request. MATLAB substitutes the transport below the production Session.run method. Separate connected tests exercise the actual serial port.
+The Python driver consumes a synthetic transcript under tests/specs/host. It checks reported units, cancellation, version mismatch, a busy response and a subsequent successful request. Separate connected tests exercise the actual serial port.
 
 ## Board endurance
 

@@ -1,63 +1,24 @@
-# MATLAB control panel
+# Web control panel
 
 <!-- page-id: control-panel | type: task | audience: operator | summary: Connect and collect wireless observations. -->
 
-Connect the XIAO by USB and release its port in other serial clients. From
-the project root run `addpath('host/matlab'); radioProbeGUI` in MATLAB.
-If multiple devices are attached, pass the exact serial port to radioProbeGUI.
-Confirm the displayed firmware and protocol version.
+Connect the XIAO by USB. From the repository root after [setup](setup.md), run
+`.venv/bin/python -m radioprobe.studio --port PORT`. Open the printed local
+address and choose Tools. Only one experiment can own the port at a time.
 
-At 560 by 420 pixels, the panel groups controls above the results and keeps
-the first measurement rows in view. Scroll down in smaller windows. At 790
-by 600 pixels or larger, controls move beside the results and plots.
+Choose an operation and run it. Each request checks the board version and
+capability list. Results include the original measurement fields and units.
+Save JSON downloads a completed result. A new attempt clears stale data.
+On failure, check the port, close other clients and retry. Keep captures private.
 
-Scan Wi-Fi to see one row per result, with channel, RSSI in dBm, and the
-board's report time in milliseconds. BLE observation returns the number of
-distinct entries seen during a two-second passive scan. Start the temperature
-peripheral to advertise RadioProbe Demo; stop it when finished. A phone with
-a BLE client can inspect service 181A and characteristic 2A6E.
+Use ble.ext to obtain a recent connectable tag for an authorized peripheral.
+Enter it explicitly for gatt.read. Start the temperature demo with sensor.start
+and send sensor.stop when done, even if you have closed and reopened the page.
+Closing a tab does not stop advertising. Stop the demo before surveying.
 
-The status line describes the latest attempt. On failure check the cable,
-port owner and device firmware. Repeat the operation and confirm the status
-and table correspond to that operation.
-
-Each action rechecks firmware compatibility and advertised capabilities. Starting an operation clears previous results. A failed connection leaves controls available for retry after reconnecting the device at the same port.
-
-## Radio observations
-
-BLE packets (3 s) groups repeated legacy broadcasts and scan responses.
-Scroll horizontally to inspect payload bytes. The status line reports
-discarded callbacks. Tags expire on reboot. Avoid sharing packet captures.
-
-RF energy (16 ch) updates a heat map while the board sweeps. Each row is
-one pass from 2405 to 2480 MHz. The scale shows detected power in dBm with
-a fixed color range of -100 to -30. Values beyond the range use the end
-colors. Use the CLI for exact numbers. Stop the temperature demo first.
-
-## Radio toolbox
-
-Reconnect refreshes the current board and firmware information. Each action
-opens a fresh serial session. For a completed job, Save JSON writes the
-firmware identity, UTC capture time and original frames under the local
-artifacts/captures folder. Exports can contain nearby device identifiers.
-
-- BLE 5 extended shows legacy and extended formats, primary and secondary
-  PHYs, connection flags, repeated reports and a short advertising summary.
-  Scroll to the right for the original payload.
-- Wi-Fi CSI displays 12 time windows. Empty windows are marked explicitly.
-  Compare the eight magnitude bins only under similar reception conditions.
-- GATT read requires the tag of your own connectable device from BLE 5
-  extended. Enter model for the public model number. Cancel the dialog if
-  the device cannot be identified. The fixture profile is for testing only.
-
-## Signal monitors
-
-Stop the temperature demo first. Peak watch searches 16 channel centers
-and plots minimum and peak energy on the strongest one. A new run can
-choose another channel. The percentage counts readings at or above -75 dBm.
-Wi-Fi activity stacks management, control and data frame counts over two
-short visits per channel. Overlapping channels and weak signals can affect
-counts. Save JSON retains individual windows for comparison.
+Use Studio for the energy waterfall, peak history, CSI and 802.15.4 charts,
+Wi-Fi checks for named discovery and fixed-link sensing, and Playground for
+[SDR](sdr.md). The Python CLI supports scripted jobs and file logging.
 
 ## Passive monitors and change logging
 
@@ -71,11 +32,7 @@ orientation fixed when comparing readings.
   tag, sorted by report count. A dash is a missing observation.
 - Compare RF measures two consecutive 32-sweep windows. Base and Now are
   median dBm per channel. Hits counts readings at or above -75 dBm out of 32.
-- Log changes repeats this comparison against the first window for up to
-  one hour. Stop log finishes the current window. Each complete window is
-  appended to a new file under artifacts/captures. Hover over the final
-  status for the path. Save JSON stores the baseline, last comparison and
-  log path. Closing the panel may discard the current unfinished window.
+- Use the [rf.log CLI](setup.md#trend-and-change-detection) for a fixed baseline and a private JSONL journal.
 
 Each window samples 16 centers from 2405 to 2480 MHz in 5 MHz steps.
 Flag Changed when median power shifts by at least 10 dB in either direction

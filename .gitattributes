@@ -1,5 +1,4 @@
 * text=auto
-*.m text eol=lf
 *.ino text eol=lf
 *.py text eol=lf
 *.md text eol=lf

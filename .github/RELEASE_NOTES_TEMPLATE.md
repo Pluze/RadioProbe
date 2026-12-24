@@ -2,7 +2,7 @@
 
 ## Compatibility
 
-List the board, firmware, serial protocol and supported native client versions.
+List the board, firmware, serial protocol and supported Python and Studio versions.
 
 ## Operator changes
 

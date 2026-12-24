@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RadioProbe Tools</title><link rel="stylesheet" href="/tools.css"><script defer src="/tools.js"></script></head>
+<body><header><a href="/studio">RadioProbe / Studio</a><nav><a href="/wifi">Wi-Fi checks</a><a href="/radar">Radar</a><a href="/play">Playground</a></nav></header>
+<main><p class="label">USB CONSOLE</p><h1>Radio tools</h1>
+<form id="controls"><label>Operation<select id="operation" required></select></label>
+<label hidden>Authorized device tag<input id="tag" pattern="[a-f0-9]{12}" maxlength="12" placeholder="From ble.ext"></label>
+<label hidden>Profile<select id="profile"><option>model</option><option>fixture</option></select></label>
+<button id="run" disabled>Run</button><button type="button" id="save" disabled>Save JSON</button></form>
+<p id="hint"></p>
+<section><h2 id="status" role="status">Loading tools</h2><div id="result"></div>
+<details hidden><summary>All response frames</summary><pre></pre></details></section>
+<p>Keep captures private. Stop the temperature demo before surveying. Closing this tab does not stop advertising.</p>
+</main></body></html>

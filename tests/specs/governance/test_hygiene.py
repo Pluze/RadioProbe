@@ -6,7 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 EXCLUDED = {".git", ".venv", "artifacts", "__pycache__", "node_modules"}
-TEXT = {".ino", ".cpp", ".h", ".py", ".m", ".md", ".json", ".toml", ".yml",
+TEXT = {".ino", ".cpp", ".h", ".py", ".md", ".json", ".toml", ".yml",
         ".yaml", ".sh", ".txt", ".tsv", ".csv", ".xml", ".html", ".js", ".css", ".command", ".swift", ".plist"}
 
 
@@ -29,10 +29,4 @@ class HygieneTests(unittest.TestCase):
                         issues.append((path.relative_to(ROOT), number, "machine path"))
                     if re.search(r"\d{8}_\d{6}", line):
                         issues.append((path.relative_to(ROOT), number, "timestamp token"))
-                    if path.suffix == ".m":
-                        symbol = re.match(r"\s*function\s+(?:(?:\[[^]]+\]|\w+)\s*=\s*)?(\w+)", line)
-                        if symbol and len(symbol[1]) > 63:
-                            issues.append((path.relative_to(ROOT), number, "identifier length"))
-                        if re.search(r"(?<![\w.])(?:eval|evalin|feval|assignin|str2func|parpool|system|unix)\s*\(|\bparfor\s|%#ok", line):
-                            issues.append((path.relative_to(ROOT), number, "runtime boundary"))
         self.assertFalse(issues, issues)
