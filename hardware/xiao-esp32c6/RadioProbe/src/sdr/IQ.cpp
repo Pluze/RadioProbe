@@ -1,3 +1,4 @@
+#include "IQPair.h"
 // C6 receive-only burst and rolling buffer. Register map and lane format documented by ESPARGOS
 // (esp-sdr, docs/how-it-works.md). Use the Wi-Fi driver for channel and power.
 #include "../core/RadioJobs.h"
@@ -129,22 +130,29 @@ const char *iqBurst(const Job &job) {
              window.elapsed,window.probes,window.stalls,window.cursor,window.frozen?"true":"false");
   }
   // Preserve both signed ten-bit components. No receiver metadata in the high nibble.
-  const unsigned chunkSize = job.duration ? 96 : 112;
+  const unsigned chunkSize = job.packedIQ ? (job.duration ? 112 : 128)
+                                            : (job.duration ? 96 : 112);
   constexpr unsigned chunk = 112;
   for (unsigned off=0; off<job.count && cancelled!=job.id; off+=chunkSize) {
     uint8_t bytes[chunk*3];
     const unsigned n = min(chunkSize, unsigned(job.count-off));
-    for (unsigned j=0; j<n; ++j) {
+    const unsigned size = job.packedIQ ? n/2*5 : n*3;
+    if (job.packedIQ) {
+      for (unsigned j=0; j<n; j+=2) {
+        unsigned pos=window.first+off+j;
+        packIQPair(bytes+5*(j/2),samples[pos&mask],samples[(pos+1)&mask]);
+      }
+    } else for (unsigned j=0; j<n; ++j) {
       uint32_t w = samples[(window.first+off+j)&mask];
       bytes[3*j]=w;
       bytes[3*j+1]=w>>8;
       bytes[3*j+2]=(w>>16)&15;
     }
     char encoded[chunk*6+1], fields[840];
-    hexBytes(encoded,bytes,3*n);
+    hexBytes(encoded,bytes,size);
     snprintf(fields,sizeof(fields),
-      "\"seq\":%u,\"offset\":%u,\"mhz\":%u,\"rate\":%u,\"count\":%u,\"crc\":%lu,\"iq\":\"%s\"%s",
-      off/chunkSize,off,job.mhz,job.rate,job.count,(unsigned long)esp_rom_crc32_le(0,bytes,3*n),encoded,off==0?meta:"");
+      "\"seq\":%u,\"offset\":%u,\"mhz\":%u,\"rate\":%u,\"count\":%u,\"crc\":%lu,\"iq\":\"%s\"%s%s",
+      off/chunkSize,off,job.mhz,job.rate,job.count,(unsigned long)esp_rom_crc32_le(0,bytes,size),encoded,job.packedIQ?",\"pair20\":true":"",off==0?meta:"");
     emit(job.id,"sample",fields);
     delay(1);
   }

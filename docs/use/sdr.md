@@ -209,3 +209,24 @@ time. The graph shows peaks per display bin. CSV times are integration
 interval boundaries relative to the start of the run. A single interval
 can qualify. Noise, gain changes and rearming can affect the result.
 These readings do not estimate channel occupancy.
+
+## Compact transfer and digital tuning
+
+Studio automatically requests compact transfers when the connected board
+advertises iq_pair20. Two signed ten-bit complex samples take five bytes
+instead of six before hex encoding. Firmware without that flag still works.
+This reduces the payload, not the sampling interval or RF bandwidth.
+
+Replay a burst or capture one. Under DSP choose the burst source. For a
+stable isolated tone, **Center tone** fills Digital tune and runs analysis
+once. Compare the residual peak with the original offset. The offset is
+relative to the nominal center. A known reference is needed to measure
+receiver frequency error. A disabled button means no eligible estimate.
+The original recording is unchanged.
+
+The design draws on [ChipCell](https://github.com/whstudio123/ChipCell)
+at revision 7e934e4, particularly its packed sample path and combined
+mixing/resampling and phase refinement in main/cal.c. RadioProbe uses an
+independent portable C6 packer, browser FIR processing and a reference-free
+single-tone estimator. It does not link ChipCell code or require S31
+BitScrambler, private DMA APIs, cellular transmission or a test SIM.

@@ -54,7 +54,7 @@ static void dispatch(char *line) {
     for (size_t i = 0; i < 32; ++i) {
       snprintf(digest + 2 * i, 3, "%02x", (unsigned)description->app_elf_sha256[i]);
     }
-    snprintf(fields, sizeof(fields), "\"protocol\":1,\"path_arp_hz\":1,\"path_max_samples\":86400,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"largest_block_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"wifi.path\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"wifi.sense\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]",
+    snprintf(fields, sizeof(fields), "\"protocol\":1,\"path_arp_hz\":1,\"iq_pair20\":true,\"path_max_samples\":86400,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"largest_block_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"wifi.path\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"wifi.sense\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]",
       digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(),
       (unsigned long)ESP.getMinFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(),
       (unsigned long)millis(), die, (int)esp_reset_reason());
@@ -141,7 +141,9 @@ static void dispatch(char *line) {
         job.mhz=number("mhz"); job.rate=number("rate"); job.count=number("count");
         const bool ring = !strcmp(cmd,"sdr.ring");
         job.duration = (ring || op==StreamIQ) ? number("duration_ms") : 0;
-        if ((op==StreamIQ && (job.duration<100 || job.duration>8000 || job.rate || job.count)) ||
+        auto packing = cJSON_GetObjectItemCaseSensitive(root,"pair20");
+        job.packedIQ = op==IQ && cJSON_IsTrue(packing) && !(job.count & 1);
+        if ((packing && !job.packedIQ) || (op==StreamIQ && (job.duration<100 || job.duration>8000 || job.rate || job.count)) ||
             (ring && (job.duration<100 || job.duration>8000 || job.count>8192)) ||
             job.mhz<2412 || job.mhz>2462 || (job.mhz-2412)%5 ||
             (op==IQ && ((job.rate!=16 && job.rate!=40 && job.rate!=80) ||

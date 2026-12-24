@@ -1,3 +1,4 @@
+#include "src/sdr/IQPair.h"
 #include "src/network/LinkEvidence.h"
 #include "src/core/RequestLine.h"
 #include "src/sensing/CsiBins.h"
@@ -8,6 +9,14 @@
 #include <cstring>
 
 int main() {
+  for (uint32_t i=0;i<1024;i++) {
+    uint32_t a=i|((1023-i)<<10), b=a^0xfffff;
+    uint8_t pair[5];
+    packIQPair(pair, a|0xfff00000, b|0xaaa00000);
+    uint64_t word=0;
+    for (int j=4;j>=0;j--) word=(word<<8)|pair[j];
+    assert(word==(a|(uint64_t(b)<<20)));
+  }
   ArpPeer peer{{2},{4},5,6};
   uint8_t pkt[62]={0x88,2};
   pkt[4]=2; pkt[10]=4;

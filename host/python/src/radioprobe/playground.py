@@ -82,9 +82,10 @@ def transact(studio, operation, options):
             if operation=="sdr.stream":
                 result = integrated_stream(board,*options)
             elif operation=="sdr.ring":
-                result = unified_capture(board,*options,freeze_event=studio.cancel_radio)
+                result = unified_capture(board,*options,freeze_event=studio.cancel_radio,
+                                         pair20=info.get("iq_pair20") is True)
             elif operation=="sdr.iq":
-                result = unified_capture(board,*options)
+                result = unified_capture(board,*options,pair20=info.get("iq_pair20") is True)
             elif operation=="sensor.burst":
                 result = dict(status=board.timed_sensor(studio.cancel_radio))
             elif operation=="system.info":
