@@ -24,6 +24,7 @@ request. Consumers should wait for the target job's terminal frame.
 | Operation | Meaning |
 |---|---|
 | wifi.check | Associate with a specified open network, measure two TCP handshakes per round and disconnect. |
+| wifi.list | Explicit passive survey with network names and authentication mode. |
 | wifi.scan | Passive survey. One sample per scan result, with zero-based seq, channel, rssi_dbm and t_ms (32-bit board uptime at result reporting). |
 | ble.observe | Two-second passive scan. A single summary gives devices (distinct scan entries) and report time. |
 | ble.scan | Four-second active BLE scan with scan requests, no connections. One sample per scan entry. |
@@ -311,6 +312,15 @@ early. The worker requests advertising shutdown before the terminal frame.
 Check for demo_stop on shutdown failure. Existing sensor.start behavior is
 unchanged.
 
+## Named Wi-Fi survey
+
+Request `wifi.list` only when the operator wants names. It adds
+`ssid_hex` (up to 32 bytes of lowercase hexadecimal as returned by the
+driver), `auth_mode` (nonnegative SDK authentication code) and `open`
+(true for mode zero) to each anonymous survey sample. Neither survey
+reports BSSIDs. Match bytes, since decoded text can be lossy.
+Names do not authenticate an access point.
+
 ## Independent Wi-Fi check
 
     {"id":23,"op":"wifi.check","ssid_hex":"4c6162","samples":2}
@@ -326,6 +336,9 @@ Each sample has zero-based `seq`, round start `t_ms` (32-bit board uptime),
 `channel`, `rssi_dbm`, `tcp1_ms` and `tcp2_ms`. TCP connects run in order to
 1.1.1.1 and 8.8.8.8 on port 443 with a 1200 ms timeout each. A value of
 -1 means connect failed, including refusal or timeout. No payload is sent.
+Newer firmware includes `tcp2_offset_ms` (second start relative to
+round start) and `span_ms` (elapsed through both attempts). Both include
+time spent waiting on failures. Accept older frames without these fields.
 Round starts are approximately three seconds apart. Both hosts allow
 20 seconds plus four seconds per requested round and require the full count.
 

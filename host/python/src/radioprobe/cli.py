@@ -4,6 +4,7 @@ import sys
 
 from serial import SerialException
 from . import Device
+from .connectivity import compare
 from .monitor import monitor
 from .advertising import decode_ad
 
@@ -19,7 +20,7 @@ def main():
     parser.add_argument("--open-ssid", help="Exact name of an authorized open Wi-Fi network")
     parser.add_argument("--samples", type=int, default=10, help="wifi.check rounds (1 to 240)")
     args = parser.parse_args()
-    if "wifi.check" in args.operations:
+    if {"wifi.check", "wifi.compare"}.intersection(args.operations):
         if not args.open_ssid or len(args.open_ssid.encode()) > 32 or "\0" in args.open_ssid:
             parser.error("wifi.check requires --open-ssid (1 to 32 UTF-8 bytes)")
         if not 1 <= args.samples <= 240:
@@ -32,6 +33,10 @@ def main():
         with Device(args.port) as board:
             capabilities = None
             for op in args.operations:
+                if op == "wifi.compare":
+                    for row in compare(board, args.open_ssid.encode().hex(), args.samples):
+                        print(json.dumps(row), flush=True)
+                    continue
                 if op in ("rf.compare", "rf.log"):
                     logging = op == "rf.log"
                     for row in monitor(board, args.cycles if logging else 2, args.log if logging else None):

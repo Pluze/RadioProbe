@@ -72,14 +72,31 @@ void worker(void *) {
     } else if (job.operation == WifiCheck) {
       error = advertising ? "sensor_active" : checkLink(job);
       failed = error != nullptr;
-    } else if (job.operation == WifiSurvey) {
-      WiFi.mode(WIFI_STA);
-      int count = WiFi.scanNetworks(false, false, true, 120);
+    } else if (job.operation == WifiSurvey || job.operation == WifiList) {
+      const bool named = job.operation == WifiList;
+      int count = WiFi.mode(WIFI_STA) ? WiFi.scanNetworks(false, false, true, 120) : -1;
+      if (count < 0) error = "scan_failed";
       failed = count < 0;
       for (int i = 0; i < count && cancelled != job.id; ++i) {
-        char fields[100];
+        char fields[220];
         snprintf(fields, sizeof(fields), "\"seq\":%d,\"channel\":%d,\"rssi_dbm\":%d,\"t_ms\":%lu",
-                 i, WiFi.channel(i), WiFi.RSSI(i), millis());
+                 i, WiFi.channel(i), WiFi.RSSI(i), (unsigned long)millis());
+        if (named) {
+          // Keep SSIDs out of passive recordings. Escape arbitrary bytes on the wire.
+          String ssid = WiFi.SSID(i);
+          char hex[65];
+          if (ssid.length() > 32) {
+            error = "invalid_ssid";
+            failed = true;
+            break;
+          }
+          hexBytes(hex, reinterpret_cast<const uint8_t *>(ssid.c_str()), ssid.length());
+          size_t used = strlen(fields);
+          snprintf(fields + used, sizeof(fields) - used,
+                   ",\"ssid_hex\":\"%s\",\"auth_mode\":%d,\"open\":%s",
+                   hex, (int)WiFi.encryptionType(i),
+                   WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "true" : "false");
+        }
         emit(job.id, "sample", fields);
       }
       WiFi.scanDelete();

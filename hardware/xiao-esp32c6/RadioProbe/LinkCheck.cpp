@@ -43,13 +43,16 @@ static const char *measure(const Job &job) {
     int rssi = WiFi.RSSI();
     int first = connectMs(IPAddress(1,1,1,1));
     if (cancelled == id) break;
+    uint32_t offset = millis() - t;
     int second = connectMs(IPAddress(8,8,8,8));
     if (WiFi.status() != WL_CONNECTED) return "link_lost";
-    char fields[180];
+    char fields[220];
     snprintf(fields, sizeof(fields),
              "\"seq\":%d,\"t_ms\":%lu,\"channel\":%d,\"rssi_dbm\":%d,"
-             "\"tcp1_ms\":%d,\"tcp2_ms\":%d",
-             seq, (unsigned long)t, channel, rssi, first, second);
+             "\"tcp1_ms\":%d,\"tcp2_ms\":%d,"
+             "\"tcp2_offset_ms\":%lu,\"span_ms\":%lu",
+             seq, (unsigned long)t, channel, rssi, first, second,
+             (unsigned long)offset, (unsigned long)(millis() - t));
     emit(id, "sample", fields);
     while (seq + 1 < job.target.samples && millis() - t < 3000 && cancelled != id) delay(25);
   }

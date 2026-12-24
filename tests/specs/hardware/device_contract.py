@@ -58,7 +58,12 @@ with Device(sys.argv[1]) as board:
             assert x[key] is None or 0 <= x[key] <= 8000
         assert 1 <= sum(v is not None for v in x["peaks_dbm"]) <= x["reports"]
     print("Trend rows",len(trend)-2,flush=True)
-    assert "wifi.check" in info["capabilities"]
+    assert {"wifi.list", "wifi.check"} <= set(info["capabilities"])
+    for row in list(board.run("wifi.list"))[1:-1]:
+        assert len(bytes.fromhex(row["ssid_hex"])) <= 32 and "bssid" not in row
+        assert row["open"] == (row["auth_mode"] == 0)
+    for row in list(board.run("wifi.scan"))[1:-1]:
+        assert not {"ssid_hex", "ssid", "bssid"} & row.keys()
     for params in ({}, {"ssid_hex":"00", "samples":1}, {"ssid_hex":"41", "samples":241}):
         job = board.send("wifi.check", **params)
         assert board.receive() == {"id":job,"type":"error","code":"invalid_target"}

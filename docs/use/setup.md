@@ -139,9 +139,23 @@ in shell history and USB requests. Keep real captures private.
     .venv/bin/radioprobe --port PORT --open-ssid Lab --samples 120 system.info wifi.check
 
 Replace Lab with the exact SSID. The default is ten rounds. A 120-round
-run covers about six minutes. Compare host and board measurements taken
-at the same time. Timestamp arriving frames on the host when comparing
-against wall-clock logs, since board uptime starts at boot.
+run covers about six minutes. From Studio, open **Wi-Fi checks**, select **Show names** and choose an
+authorized open network. **Join and compare** connects only the probe.
+The host retains its route, including any VPN. Stop the experiment before
+leaving the page. Save JSON exports results without network names.
+
+    .venv/bin/radioprobe --port PORT system.info wifi.list
+    .venv/bin/radioprobe --port PORT --open-ssid Lab --samples 120 wifi.compare
+
+The first command prints nearby names. Keep that output private.
+The second measures the same two destinations concurrently on the host.
+It aligns board uptime with the midpoint of a USB handshake and pairs
+each round with the nearest unused host start within 900 ms. Positive
+skew means the host started later. Slow handshakes and board restarts
+invalidate the comparison. Unpaired rounds do not establish simultaneous
+failure. Even paired failures cannot identify the faulty equipment.
+The probe tests the destinations sequentially, so inspect the second
+start offset when available. USB receipt time includes both waits.
 
 For MATLAB, open the port with one client at a time.
 

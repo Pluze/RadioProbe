@@ -51,6 +51,10 @@ class ParityTests(unittest.TestCase):
                 list(board.run("wifi.check", **params))
             self.assertEqual(list(board.run("system.info"))[0]["protocol"], 1)
 
+            named = list(board.run("wifi.list"))[1]
+            self.assertEqual(named["ssid"], 'Lab\n"')
+            self.assertTrue(named["open"])
+
     def test_energy_change(self):
         from radioprobe.monitor import compare, fingerprint
         rows = [dict(type="sample", seq=i, t_ms=i*90, first_channel=11, dwell_us=2048,

@@ -34,7 +34,9 @@ class Device:
         payload = json.dumps(frame, allow_nan=False).encode()
         if len(payload) > 255:
             raise ValueError("Request exceeds 255 bytes")
-        self.stream.write(payload + b"\n")
+        sent = self.stream.write(payload + b"\n")
+        if isinstance(sent, int) and sent != len(payload)+1:
+            raise OSError("Short serial write")
         return request_id
 
     def receive(self, timeout=12):
@@ -54,7 +56,7 @@ class Device:
                     return frame
         raise TimeoutError("RadioProbe response timeout")
 
-    def run(self, op, *, freeze_event=None, **params):
+    def run(self, op, *, freeze_event=None, on_poll=None, stop_event=None, **params):
         """Yield one bounded operation's frames. Use send/receive for multiplexing."""
         expected = _SAMPLE_COUNTS.get(op)
         budget = 15
@@ -67,18 +69,37 @@ class Device:
         control = op in ("system.info", "job.cancel", "sdr.freeze")
         accepted = False
         count = 0
+        try:
+            yield from self._frames(op, request_id, control, accepted, count, budget, expected,
+                                    freeze_event, on_poll, stop_event)
+        except (GeneratorExit, KeyboardInterrupt, TimeoutError):
+            if op in ("wifi.check", "wifi.list"):
+                self.send("job.cancel", job_id=request_id)
+            raise
+
+    def _frames(self, op, request_id, control, accepted, count, budget, expected,
+                freeze_event, on_poll, stop_event):
         deadline = time.monotonic() + budget
+        idle = min(deadline, time.monotonic()+20) if op == "wifi.check" else deadline
+        cancelling = False
         while True:
             polling = op=="sdr.ring" and accepted and count==0 and freeze_event is not None
             if polling and freeze_event.is_set():
                 self.send("sdr.freeze",job_id=request_id)
                 freeze_event = None
                 polling = False
-            wait = deadline-time.monotonic()
+            if accepted and stop_event is not None and stop_event.is_set() and not cancelling:
+                self.send("job.cancel", job_id=request_id)
+                cancelling = True
+                deadline = min(deadline, time.monotonic()+6)
+            if accepted and on_poll is not None and not cancelling:
+                on_poll()
+            polling = polling or on_poll is not None or stop_event is not None
+            wait = min(idle, deadline)-time.monotonic()
             try:
                 frame = self.receive(min(wait,.25) if polling else wait)
             except TimeoutError:
-                if polling and time.monotonic()<deadline:
+                if polling and time.monotonic()<min(idle, deadline):
                     continue
                 raise
             if type(frame["id"]) is not int or frame["id"] != request_id:
@@ -98,6 +119,11 @@ class Device:
             elif kind == "sample" and accepted:
                 if type(frame.get("seq")) is not int or frame["seq"] != count:
                     raise RuntimeError("Invalid sample sequence")
+                if op == "wifi.list":
+                    from .connectivity import network
+                    frame = network(frame)
+                if op == "wifi.check":
+                    idle = time.monotonic()+8
                 count += 1
                 if expected is not None and count > expected:
                     raise RuntimeError("Excess samples")

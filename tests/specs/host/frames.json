@@ -159,5 +159,8 @@
   {"id":22,"type":"done","status":"complete"},
   {"id":23,"type":"accepted","queued":true},
   {"id":23,"type":"done","status":"complete"},
-  {"id":24,"type":"result","protocol":1}
+  {"id":24,"type":"result","protocol":1},
+  {"id":25,"type":"accepted"},
+  {"id":25,"type":"sample","seq":0,"channel":6,"rssi_dbm":-53,"t_ms":6000,"ssid_hex":"4c61620a22","auth_mode":0,"open":true},
+  {"id":25,"type":"done","status":"complete"}
 ]
