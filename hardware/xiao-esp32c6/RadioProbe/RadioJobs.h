@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <atomic>
+extern std::atomic<uint32_t> pathHeartbeat;
 #include "LinkTarget.h"
 
 enum Operation { WifiSurvey, WifiList, WifiCheck, WifiPath, FixedCsi, BleSurvey, BleDetails, BleRaw, BleExt, Csi, Gatt, Energy, Watch, Wpan, BleTrend, Activity, SensorStart, SensorStop, SensorBurst, StreamIQ, IQ };

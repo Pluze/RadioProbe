@@ -8,8 +8,8 @@ struct LinkTarget {
   int samples;
   int channel;
 
-  bool parse(const char *hex, int count) {
-    if (!hex || count < 1 || count > 240) return false;
+  bool parse(const char *hex, int count, bool extended=false) {
+    if (!hex || count < 1 || count > (extended ? 86400 : 240)) return false;
     size_t n = strlen(hex);
     if (!n || n > 64 || n % 2) return false;
     const char *alphabet = "0123456789abcdef";

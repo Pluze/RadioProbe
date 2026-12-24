@@ -56,6 +56,9 @@ int main() {
   reply[0] = 0x4f;
   assert(!gatewayReply(reply, sizeof(reply), request));
   LinkTarget target{};
+  assert(!target.parse("41", 241));
+  assert(target.parse("41", 86400, true));
+  assert(!target.parse("41", 86401, true));
   assert(!target.parse(nullptr, 1) && !target.parse("", 1));
   assert(!target.parse("00", 1) && !target.parse("6z", 1) && !target.parse("6", 1));
   assert(!target.parse("61", 0) && !target.parse("61", 241));

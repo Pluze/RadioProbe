@@ -420,7 +420,7 @@ may ignore extra parameters. Example for an authorized open network:
     {"id":29,"op":"wifi.path","ssid_hex":"4c6162","samples":60,"arp_1hz":true}
 
 The CLI accepts `wifi.path --arp-1hz --open-ssid Lab --samples 60`.
-The same 1–240 sample limit applies. Without this flag timing is unchanged.
+The default limit is 240 samples unless extended as described below. Without this flag timing is unchanged.
 One request per round targets only the assigned on-link gateway. The radio
 matches a downlink ARP reply for this station and AP within 400 ms. No
 address or packet data is returned. ARP has no transaction identifier;
@@ -453,3 +453,26 @@ missed_deadline, skew (either offset exceeds 100 ms), or unavailable
 establish phase and must not be counted as scheduler failures. The host
 uses progressively shorter sleeps to reduce timer coalescing. Neither
 the cadence nor the alignment threshold guarantees real-time execution.
+
+### Continuous gateway diagnostics
+
+Only wifi.path with arp_1hz true can exceed 240 rounds. Require
+system.info path_max_samples (86400) before requesting an extended
+job. Python pathwatch.watch(board, ssid_hex, samples=3600) keeps one
+association, sequence and lease across the old batch boundary. The
+ordinary CLI and Studio keep their short limits. For extended jobs
+Device sends system.info with job_id matching the active request every
+ten samples. Without a matching heartbeat for more than 30 seconds
+the firmware exits with host_timeout at a round boundary. job.cancel
+still works. Loss of association terminates the job. A retry starts a
+new sequence and the gap is unmeasured.
+
+Each fast sample reports beacons from the associated BSSID between
+round starts (first interval incomplete), dhcp_state and dhcp_tries
+from the station DHCP client, lease_age_s in coarse timer increments,
+and lease_s from the offered lease. State 10 is bound, 5 renewing,
+4 rebinding, -1 unavailable (ignore lease values). Healthy beacons
+indicate AP transmissions, not successful uplink forwarding. A bound
+lease does not imply that a DHCP server is currently reachable.
+Neither a silent ARP target nor an empty beacon interval identifies
+a failed switch or gateway.

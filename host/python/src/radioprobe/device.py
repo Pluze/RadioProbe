@@ -64,8 +64,9 @@ class Device:
             expected, budget = 360, 100
         if op in ("wifi.check", "wifi.path"):
             expected = params.get("samples")
-            if type(expected) is not int or not 1 <= expected <= 240:
-                raise ValueError(f"{op} needs 1 to 240 samples")
+            limit = 86400 if op == "wifi.path" and params.get("arp_1hz") is True else 240
+            if type(expected) is not int or not 1 <= expected <= limit:
+                raise ValueError(f"{op} needs 1 to {limit} samples")
             budget = 20 + 4 * expected
         request_id = self.send(op, **params)
         control = op in ("system.info", "job.cancel", "sdr.freeze")
@@ -129,6 +130,8 @@ class Device:
                     gateway_fields(frame)
                 if op in ("wifi.check", "wifi.path", "wifi.sense"):
                     idle = time.monotonic()+8
+                if op == "wifi.path" and expected > 240 and count % 10 == 0:
+                    self.send("system.info", job_id=request_id)
                 count += 1
                 if expected is not None and count > expected:
                     raise RuntimeError("Excess samples")

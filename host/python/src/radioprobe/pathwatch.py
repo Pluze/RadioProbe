@@ -24,6 +24,8 @@ def watch(board, ssid_hex, samples=240, *, stop_event=None):
     info, = board.run("system.info")
     if info.get("path_arp_hz") != 1:
         raise RuntimeError("Firmware lacks 1 Hz ARP")
+    if samples > info.get("path_max_samples", 240):
+        raise ValueError("Firmware does not support this path duration")
     pending = []
     with ThreadPoolExecutor(2) as pool:
         for frame in board.run("wifi.path", ssid_hex=ssid_hex, samples=samples,
