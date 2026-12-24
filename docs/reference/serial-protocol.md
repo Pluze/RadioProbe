@@ -445,3 +445,11 @@ fully paired samples, partial results and missing observations. Gaps
 break segments. Only observed_onset segments have a preceding paired
 success. Studio comparison and legacy agent workflows retain their
 existing slower timing and do not request this opt-in mode.
+
+The Python watcher keeps both measured host results in host_raw_ms even
+if clock alignment fails. pairing is paired, calibration (first round),
+missed_deadline, skew (either offset exceeds 100 ms), or unavailable
+(a local socket error). Only paired rounds populate host_ms. First rounds
+establish phase and must not be counted as scheduler failures. The host
+uses progressively shorter sleeps to reduce timer coalescing. Neither
+the cadence nor the alignment threshold guarantees real-time execution.
