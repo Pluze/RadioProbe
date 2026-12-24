@@ -150,8 +150,12 @@ leaving the page. Save JSON exports results without network names.
 The first command prints nearby names. Keep that output private.
 The second measures the same two destinations concurrently on the host.
 It aligns board uptime with the midpoint of a USB handshake and pairs
-each round with the nearest unused host start within 900 ms. Positive
-skew means the host started later. Slow handshakes and board restarts
+each round with the nearest unused host pair by its earlier worker start.
+That round's first probe attempt and both actual host worker starts must
+fit in one 900 ms interval. The two entries in `host_offsets_ms` follow
+target order. Each is relative to the first probe attempt, and `skew_ms`
+is the earlier offset. Positive means later. Missing pairs have null
+offsets and host times. Slow handshakes and board restarts
 invalidate the comparison. Unpaired rounds do not establish simultaneous
 failure. Even paired failures cannot identify the faulty equipment.
 The probe tests the destinations sequentially, so inspect the second
@@ -164,8 +168,15 @@ probe choose. For board-only measurements use `wifi.path`.
 
     .venv/bin/radioprobe --port PORT --open-ssid Lab --samples 120 --gateway --probe-channel 6 wifi.compare
 
+The `comparison` summary uses only paired rounds. It reports the largest
+absolute host offset, counts of successful and failed handshakes per path
+and target, and nearest-rank P50 and P95 times for successes in milliseconds.
+Target 1 is 1.1.1.1 and target 2 is 8.8.8.8. A missing percentile means
+no successful timing. Small samples give unstable tail estimates.
+
 Gateway replies, no replies and unavailable measurements are counted
-separately. Echo can be filtered. The probe and computer may use different
+separately. With the gateway option, `gateway_by_outcome` breaks down
+these totals by TCP result, including unpaired rounds. Echo can be filtered. The probe and computer may use different
 gateways. A `both_failed` round can occur when one path never worked.
 The summary also lists `recovered_runs`, consecutive shared TCP failures
 with a fully successful round on each side and no gap over five seconds.

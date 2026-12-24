@@ -5,7 +5,8 @@ import unittest
 from unittest.mock import patch
 
 from radioprobe import Device
-from radioprobe.connectivity import classify, compare, experiment, network, recovered_runs
+from radioprobe.connectivity import (_match, classify, compare, comparison_stats, experiment,
+                                     network, recovered_runs)
 
 
 class Board:
@@ -69,6 +70,58 @@ class Connectivity(unittest.TestCase):
             self.assertFalse(runs("ok", gap, failed, "ok"))
             self.assertFalse(runs("ok", failed, gap, "ok"))
 
+    def test_worker_times_and_nearest_unused_pair(self):
+        attempts = [((5.9, 3), (5.8, 4)), ((5.3, 5), (4.9, 0))]
+        self.assertEqual(_match(5, attempts), ([5, 0], [300, -100]))
+        self.assertEqual(_match(5, attempts), ([3, 4], [900, 800]))
+        self.assertEqual(_match(5, attempts), (None, None))
+        for starts in ((4.0999, 5), (5, 5.9001), (4.5, 5.5)):
+            pending = [((starts[0], -1), (starts[1], -1))]
+            self.assertEqual(_match(5, pending), (None, None))
+            self.assertEqual(len(pending), 1)
+
+    @patch("radioprobe.connectivity._timed_tcp", return_value=(20.1, -1))
+    @patch("radioprobe.connectivity.time.monotonic", return_value=19.)
+    def test_late_workers_cannot_claim_a_shared_outage(self, clock, attempts):
+        progress, row, summary = list(compare(Board(), "41", 1))
+        self.assertEqual(attempts.call_count, 2)
+        self.assertEqual(row["outcome"], "unpaired")
+        for field in ("skew_ms", "host_offsets_ms", "host_ms"):
+            self.assertIsNone(row[field])
+        self.assertEqual(summary["comparison"]["paired"], 0)
+        self.assertIsNone(summary["comparison"]["max_abs_offset_ms"])
+        self.assertEqual(summary["comparison"]["host"][0]["failed"], 0)
+        self.assertFalse(summary["recovered_runs"])
+
+    def test_percentiles_keep_targets_and_failures_separate(self):
+        rows = [dict(host_offsets_ms=[-3, 20], probe_ms=[i, -1], host_ms=[0, 5])
+                for i in reversed(range(1, 21))]
+        rows += [dict(host_offsets_ms=[-400, 2], probe_ms=[-1, -1], host_ms=[-1, 30]),
+                 dict(host_offsets_ms=None, probe_ms=[500, 20], host_ms=None)]
+        stats = comparison_stats(rows)
+        self.assertEqual((stats["paired"], stats["max_abs_offset_ms"]), (21, 400))
+        self.assertEqual(stats["probe"][0], dict(success=20, failed=1, p50_ms=10, p95_ms=19))
+        self.assertEqual(stats["probe"][1], dict(success=0, failed=21, p50_ms=None, p95_ms=None))
+        self.assertEqual(stats["host"][0], dict(success=20, failed=1, p50_ms=0, p95_ms=0))
+        self.assertEqual(stats["host"][1], dict(success=21, failed=0, p50_ms=5, p95_ms=5))
+
+    @patch("radioprobe.connectivity.tcp", return_value=10)
+    def test_filtered_echo_is_independent_of_tcp(self, tcp):
+        class Filtered(Board):
+            def run(self, op, **params):
+                if op == "system.info":
+                    info, = super().run(op, **params)
+                    yield dict(info, capabilities=["wifi.path"])
+                    return
+                for row in super().run(op, **params):
+                    yield dict(row, gateway_ms=-1, gateway_lead_ms=401, tcp1_ms=5, tcp2_ms=6)
+
+        progress, row, summary = list(compare(Filtered(), "41", 1, gateway=True))
+        self.assertEqual(row["outcome"], "ok")
+        self.assertEqual(min(row["host_offsets_ms"]), row["skew_ms"])
+        self.assertEqual(summary["gateway_by_outcome"]["ok"],
+                         dict(reply=0, no_reply=1, unavailable=0))
+
     def test_outcomes(self):
         self.assertEqual(classify([1, 2], [-1, -1]), "host_failed")
         self.assertEqual(classify([-1, -1], [1, 2]), "probe_failed")
@@ -108,6 +161,9 @@ class Connectivity(unittest.TestCase):
         self.assertEqual([r["gateway_ms"] for r in rows if r["kind"] == "round"], [0, -1, None])
         self.assertEqual(rows[-1]["gateway"], dict(reply=1, no_reply=1, unavailable=1))
         self.assertEqual(rows[-1]["counts"], dict(probe_failed=1, unpaired=2))
+        self.assertEqual(rows[-1]["gateway_by_outcome"], {
+            "probe_failed": dict(reply=1, no_reply=0, unavailable=0),
+            "unpaired": dict(reply=0, no_reply=1, unavailable=1)})
         self.assertNotIn("ssid", str(rows))
         self.assertNotIn("gateway", str(list(compare(Board(), "41", 1))))
         with self.assertRaisesRegex(ValueError, "Unexpected probe channel"):

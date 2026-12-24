@@ -27,6 +27,23 @@ function controls() {
     byId("sense").disabled = busy || !byId("link").value;
     byId("save").disabled = busy || !report;
 }
+function measurements(title, headings, rows) {
+    const table = document.createElement("table");
+    table.createCaption().textContent = title;
+    const head = table.createTHead().insertRow();
+    for (const name of headings) {
+        const cell = document.createElement("th");
+        cell.scope = "col";
+        cell.textContent = name;
+        head.append(cell);
+    }
+    const body = table.createTBody();
+    for (const values of rows) {
+        const row = body.insertRow();
+        for (const value of values) row.insertCell().textContent = value ?? "—";
+    }
+    byId("rows").append(table);
+}
 function show(result) {
     const counts = result.summary.counts;
     byId("summary").textContent = result.summary.rounds+" rounds · "+
@@ -44,12 +61,34 @@ function show(result) {
     const gateway = result.summary.gateway;
     if (gateway) byId("summary").textContent += " · Gateway replies "+gateway.reply+
         " · No reply "+gateway.no_reply+" · Unavailable "+gateway.unavailable;
+    const stats = result.summary.comparison;
+    if (stats) {
+        byId("summary").textContent += " · Paired "+stats.paired+" / "+result.summary.rounds;
+        if (stats.paired) {
+            byId("summary").textContent += " · Largest host offset "+stats.max_abs_offset_ms+" ms";
+            const rows = [];
+            for (const [name,path] of [["Probe",stats.probe],["Host",stats.host]]) {
+                path.forEach((entry,i) => rows.push([name+" "+(i+1),entry.success,entry.failed,
+                    entry.p50_ms,entry.p95_ms]));
+            }
+            measurements("Paired TCP checks · successful times in ms",
+                ["Path","OK","Failed","P50","P95"],rows);
+        }
+    }
+    const groups = result.summary.gateway_by_outcome;
+    if (groups) {
+        measurements("Probe gateway by TCP outcome",
+            ["Outcome","Reply","Silent","N/A"],Object.entries(groups).map(([name,g])=>
+                [name.replaceAll("_"," "),g.reply,g.no_reply,g.unavailable]));
+    }
     const times = pair => pair ? pair.map(v=>v<0?"—":v).join(" / ") : "unpaired";
     for (const r of result.rounds) {
         const p = document.createElement("p");
         p.textContent = r.utc.slice(11,19)+" UTC · "+r.rssi_dbm+" dBm · Probe "+times(r.probe_ms)+
             " · Ch "+r.channel+" · Host "+times(r.host_ms);
         if (r.host_ms) p.textContent += " · "+r.outcome.replaceAll("_"," ");
+        if (r.host_offsets_ms) p.textContent += " · Host starts "+r.host_offsets_ms.join(" / ")+" ms";
+        if (r.tcp2_offset_ms != null) p.textContent += " · Probe 2 at +"+r.tcp2_offset_ms+" ms";
         if (gateway) {
             const ms = r.gateway_ms;
             p.textContent += " · Gateway "+(ms == null ? "unavailable" : ms < 0 ? "no reply" : ms+" ms");

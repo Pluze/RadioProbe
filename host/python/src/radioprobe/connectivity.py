@@ -1,6 +1,7 @@
 """Explicit Wi-Fi surveys and time-aligned board/host TCP observations."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from math import ceil
 import re
 import socket
 import time
@@ -22,6 +23,47 @@ def tcp(address):
             return round((time.monotonic() - start)*1000)
     except OSError:
         return -1
+
+
+def _timed_tcp(address):
+    # Timestamp inside the worker. A queue timestamp can precede a socket
+    # attempt by the entire pairing tolerance when the host is under load.
+    start = time.monotonic()
+    return start, tcp(address)
+
+
+def _match(when, attempts):
+    """Consume the nearest eligible pair. The board tests its targets in series."""
+    candidates = []
+    for i, pair in enumerate(attempts):
+        a, b = pair[0][0], pair[1][0]
+        # Round at clock resolution so the inclusive 900 ms limit survives
+        # subtraction of large floating-point monotonic timestamps.
+        span = max(when, a, b) - min(when, a, b)
+        if round(span * 1_000_000_000) <= 900_000_000:
+            candidates.append((abs(min(a, b)-when), i))
+    if not candidates:
+        return None, None
+    _, index = min(candidates)
+    pair = attempts.pop(index)
+    return [ms for start, ms in pair], [round((start-when)*1000) for start, ms in pair]
+
+
+def _latency(values):
+    ok = sorted(ms for ms in values if ms >= 0)
+    return dict(success=len(ok), failed=len(values)-len(ok),
+                p50_ms=ok[ceil(.50*len(ok))-1] if ok else None,
+                p95_ms=ok[ceil(.95*len(ok))-1] if ok else None)
+
+
+def comparison_stats(rows):
+    """Only paired rounds share a denominator for host and probe latency."""
+    paired = [r for r in rows if r["host_ms"] is not None]
+    offsets = [abs(ms) for r in paired for ms in r["host_offsets_ms"]]
+    stats = dict(paired=len(paired), max_abs_offset_ms=max(offsets, default=None))
+    for key in ("probe", "host"):
+        stats[key] = [_latency([r[key+"_ms"][i] for r in paired]) for i in range(2)]
+    return stats
 
 
 def classify(board, host):
@@ -102,8 +144,8 @@ def compare(board, ssid_hex, samples, stop=None, *, gateway=False, channel=None)
     # Each endpoint has a separate worker. Jobs only target the two fixed IPs.
     with ThreadPoolExecutor(max_workers=2) as pool:
         def collect(when):
-            first = pool.submit(tcp, "1.1.1.1")
-            second = pool.submit(tcp, "8.8.8.8")
+            first = pool.submit(_timed_tcp, "1.1.1.1")
+            second = pool.submit(_timed_tcp, "8.8.8.8")
             pending.append((when, first, second))
 
         def tick():
@@ -112,7 +154,6 @@ def compare(board, ssid_hex, samples, stop=None, *, gateway=False, channel=None)
                                all(f.done() for f in pending[-1][1:])):
                 collect(now)
 
-        used = set()
         rows = []
         for frame in board.run(operation, ssid_hex=ssid_hex, samples=samples,
                                on_poll=tick, stop_event=stop, **options):
@@ -129,18 +170,13 @@ def compare(board, ssid_hex, samples, stop=None, *, gateway=False, channel=None)
         after, = board.run("system.info")
         if info["boot"] != after["boot"] or info["elf_sha256"] != after["elf_sha256"]:
             raise RuntimeError("Board restarted during measurement")
+    attempts = [(first.result(), second.result()) for _, first, second in pending]
     report = []
     echoes = dict(reply=0, no_reply=0, unavailable=0)
+    by_outcome = {}
     for when, frame in rows:
-        candidates = [(abs(t - when), i) for i, (t, *_) in enumerate(pending)
-                      if i not in used and abs(t - when) <= .9]
-        host = skew = None
-        if candidates:
-            _, i = min(candidates)
-            used.add(i)
-            t, first, second = pending[i]
-            host = [first.result(), second.result()]
-            skew = round((t - when)*1000)
+        host, offsets = _match(when, attempts)
+        skew = min(offsets) if offsets else None
         probe = [frame["tcp1_ms"], frame["tcp2_ms"]]
         if any(type(ms) is not int or ms < -1 for ms in probe):
             raise ValueError("Invalid TCP sample")
@@ -149,18 +185,23 @@ def compare(board, ssid_hex, samples, stop=None, *, gateway=False, channel=None)
         extra = gateway_fields(frame) if gateway else {}
         if gateway:
             ms = extra["gateway_ms"]
-            echoes["unavailable" if ms is None else "no_reply" if ms == -1 else "reply"] += 1
+            label = "unavailable" if ms is None else "no_reply" if ms == -1 else "reply"
+            echoes[label] += 1
+            by_outcome.setdefault(outcome, dict.fromkeys(echoes, 0))[label] += 1
         row = dict(kind="round", utc=datetime.fromtimestamp(epoch + when, timezone.utc).isoformat(),
                    seq=frame["seq"], channel=frame["channel"], rssi_dbm=frame["rssi_dbm"],
                    probe_ms=probe, host_ms=host, skew_ms=skew, outcome=outcome,
+                   host_offsets_ms=offsets,
                    span_ms=frame.get("span_ms"), tcp2_offset_ms=frame.get("tcp2_offset_ms"),
                    **extra)
         report.append(row)
         yield row
     summary = dict(kind="summary", rounds=len(rows), counts=counts,
                    clock_rtt_ms=round((finish-start)*1000), recovered_runs=recovered_runs(report))
+    summary["comparison"] = comparison_stats(report)
     if gateway:
         summary["gateway"] = echoes
+        summary["gateway_by_outcome"] = by_outcome
     yield summary
 
 
