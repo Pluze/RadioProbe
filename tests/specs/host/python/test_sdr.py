@@ -382,3 +382,51 @@ class CompactReceiverTests(TestCase):
         self.assertIsNone(estimate(tone+np.conj(tone)*.8))
         self.assertIsNone(estimate(np.zeros_like(tone)))
         self.assertIsNone(estimate(np.random.default_rng(41).normal(0,.1,len(t))+.1j))
+
+
+class LTEDownlinkTests(TestCase):
+    def test_normal_cp_reference(self):
+        # Independent direct DFT reference. PCI 0 gives m0=0, m1=1.
+        from radioprobe.lte import inspect, FS
+        from scipy.signal import resample_poly
+        def seq(taps):
+            reg = 16
+            chips = []
+            for _ in range(31):
+                chips.append(1-2*(reg & 1))
+                reg = (reg>>1) | (((reg&taps).bit_count() & 1)<<4)
+            return np.array(chips)
+        s, c, z = seq(5), seq(9), seq(23)
+        secondary = np.column_stack((s*c, np.roll(s,-1)*np.roll(c,-3)*z)).ravel()
+        k = np.arange(62)
+        product = np.where(k<31,k*(k+1),(k+1)*(k+2))
+        primary = np.exp(-1j*np.pi*25*product/63)
+        basis = np.exp(2j*np.pi*np.outer(np.arange(128),
+                         np.r_[np.arange(-31,0),np.arange(1,32)])/128)
+        x = np.zeros(900,complex)
+        x[100:228] = np.sum(basis*secondary,axis=1)/64
+        x[237:365] = np.sum(basis*primary,axis=1)/64
+        for rate in (FS, 16000000):
+            y = x.copy() if rate==FS else resample_poly(x,25,3)
+            offset = 0 if rate==FS else 1500000
+            y *= np.exp(2j*np.pi*(offset-12800)*np.arange(len(y))/rate)
+            r = inspect(y,rate,offset)
+            self.assertEqual((r["pci"],r["duplex"],r["sample"]),(0,"FDD",237))
+            self.assertAlmostEqual(r["residual_hz"],-12800,delta=100)
+            self.assertFalse(r["repeated"])
+
+    def test_both_halves_and_rejections(self):
+        from radioprobe.lte import inspect, example
+        x = example()
+        found = inspect(x)
+        self.assertEqual((found["pci"],found["duplex"],found["repeated"]),(137,"TDD",True))
+        self.assertEqual(inspect(x[900:1028])["status"],"pss_only")
+        self.assertEqual(inspect(x[9700:])["sss_subframe"],5)
+        self.assertEqual(inspect(np.zeros(1024),40000000)["status"],"too_short")
+        self.assertEqual(inspect(np.zeros(1024))["status"],"no_sync")
+        self.assertEqual(inspect(np.random.default_rng(3).normal(size=19200))["status"],"no_sync")
+        for invalid in (np.full(128,np.nan), np.zeros(20001), np.zeros(5)):
+            with self.assertRaises(ValueError):
+                inspect(invalid)
+        with self.assertRaises(ValueError):
+            inspect(x,offset_hz=950000)

@@ -76,6 +76,19 @@
 <canvas id="demod" width="960" height="160" aria-label="Detection over time"></canvas></div>
 <p>Scatter at left · full window at right. Near-zero amplitude makes phase and frequency unreliable. Gate counts are per sample, with no gap filling.</p>
 </div>
+<div id="lteLab">
+<h2>LTE downlink <small>RECEIVE ONLY · NORMAL CP</small></h2>
+<p>Search one contiguous recording for PSS and SSS. A PCI candidate is a physical-layer code, not a unique tower ID. The integrated C6 tuner cannot directly select standard LTE carrier centers.</p>
+<div class="row">
+<label>Burst channel offset · kHz<input id="lteOffset" type="number" value="0" step="any"></label>
+<button id="lteBurst">Inspect last burst</button>
+<button id="lteImport">Open 1.92 MS/s IQ</button>
+<input id="lteFile" type="file" hidden accept=".cf32,.cfile,.bin">
+<button id="lteDemo">Synthetic test · PCI 137</button>
+</div>
+<p>External baseband: complex float32 LE, interleaved I,Q, centered, up to 20,000 pairs. Use 10 ms for two opportunities. No transmissions or radio jobs.</p>
+<output id="lteResult" aria-live="polite">Ready</output>
+</div>
 <div id="structure">
 <div class="row"><h2>Signal structure <small>RAW IQ · 3.2 + 0.8 μs</small></h2>
 <button id="inspectCP">Inspect burst</button><button id="hunt">Find pattern · up to 12 bursts</button>
