@@ -7,7 +7,7 @@ from statistics import median
 from threading import Event, Lock, Thread
 import time
 
-from . import Device, bulletins, patterns, categories, quiet
+from . import Device, bulletins, patterns, categories, quiet, evidence, room
 
 DAY = 86400
 SCHEMA = """
@@ -58,9 +58,13 @@ class History:
             with closing(sqlite3.connect(self.path)) as db:
                 db.row_factory = sqlite3.Row
                 if not self.ready:
-                    db.executescript(SCHEMA + bulletins.SCHEMA + patterns.SCHEMA + quiet.SCHEMA)
+                    db.execute("PRAGMA journal_mode=WAL")
+                    db.executescript(SCHEMA + bulletins.SCHEMA + patterns.SCHEMA + quiet.SCHEMA + evidence.SCHEMA + room.SCHEMA)
                     bulletins.initialize(db)
                     patterns.initialize(db)
+                    latest = db.execute("SELECT max(at) FROM scans").fetchone()[0]
+                    if latest:
+                        room.archive(db,latest)
                     db.execute("UPDATE signals SET state='paused', misses=0 WHERE state IN ('live','fading')")
                     db.commit()
                     self.ready = True
@@ -150,7 +154,7 @@ class History:
         with self.db() as db:
             db.execute("UPDATE baseline SET start=0")
             db.execute("UPDATE notices SET retry=0,failures=0,period='',sent=0")
-            for name in ("strong_windows","quiet_counts","profiles","periods","transitions","distribution","highlights","daily_counts","daily_tags","daily_wifi","candidates","signals", "events", "levels", "scans", "wifi", "survey"):
+            for name in ("room_minutes","radio_facts","reception","strong_windows","quiet_counts","profiles","periods","transitions","distribution","highlights","daily_counts","daily_tags","daily_wifi","candidates","signals", "events", "levels", "scans", "wifi", "survey"):
                 db.execute("DELETE FROM "+name)
 
     def snapshot(self, key="", page=0, query=""):
@@ -235,6 +239,24 @@ class Monitor:
             raise RuntimeError("Incomplete survey")
         return frames[1:-1], frames[-1]
 
+    def persist(self, *args):
+        # Retry the same transaction without closing USB or counting a new scan.
+        while not self.stop.is_set():
+            try:
+                self.history.scan(*args)
+                return True
+            except sqlite3.OperationalError as exc:
+                code = getattr(exc,"sqlite_errorcode",None)
+                # Python 3.10 omits SQLite result codes.
+                busy = (code & 255 in (5,6) if code is not None else
+                        str(exc).lower() in ("database is locked","database table is locked","database is busy"))
+                if not busy:
+                    raise
+                self.phase = "Waiting for history database"
+                self.error = "Database busy. Retrying this scan."
+                self.stop.wait(1)
+        return False
+
     def run(self):
         delay = 5
         identity = None
@@ -282,7 +304,8 @@ class Monitor:
                             check, = board.run("system.info")
                             if (check["boot"], check["elf_sha256"]) != identity:
                                 raise ValueError("Board identity changed. Check USB.")
-                            self.history.scan(int(time.time()), info["boot"], rows, done["dropped"], wifi, details)
+                            if not self.persist(int(time.time()), info["boot"], rows, done["dropped"], wifi, details):
+                                break
                             self.checked += 1
                             self.error, delay = "", 5
                             self.stop.wait(1)

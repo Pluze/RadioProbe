@@ -5,6 +5,7 @@ from hashlib import blake2s
 import re
 
 from .categories import family
+from . import evidence, room
 
 # Bluetooth SIG Assigned Numbers, Company Identifiers and GAP Appearance.
 COMPANIES = {6:"Microsoft", 76:"Apple", 117:"Samsung", 224:"Google", 911:"Xiaomi"}
@@ -32,30 +33,44 @@ def signal_key(boot, tag):
     return blake2s(f"{boot}/{tag}".encode(),digest_size=8).hexdigest()
 
 
+def extract(row):
+    facts = set()
+    company = row.get("company_id",-1)
+    brand = COMPANIES.get(company)
+    if brand:
+        facts.add(("company",brand))
+    appearance = row.get("appearance",-1)
+    if company==-2 or appearance==-2:
+        facts.add(("conflict","?"))
+    if isinstance(appearance,int):
+        kind = evidence.APPEARANCES.get(appearance,KINDS.get(appearance >> 6))
+        if kind:
+            facts.add(("appearance",kind))
+    product, basis = family(dict(row,name_hex=""))
+    if basis in ("pairing","conflict"):
+        facts.add((basis,product))
+    for name_hex in row.get("names") or [row.get("name_hex","")]:
+        try:
+            name = bytes.fromhex(name_hex).decode("utf-8","replace").casefold()
+        except (ValueError,TypeError):
+            continue
+        kind, source = family(dict(name_hex=name_hex))
+        if kind:
+            facts.add(("conflict" if source=="conflict" else "name",kind))
+        else:
+            for prefix, value in NAMES.items():
+                if name.startswith(prefix):
+                    facts.add(("name",value))
+    facts.update(("protocol",evidence.PROTOCOLS[k]) for k in row.get("protocols",()) if k in evidence.PROTOCOLS)
+    facts.update(("service",kind) for kind in evidence.service_types(row))
+    return facts
+
+
 def claims(rows, boot):
     for row in rows:
-        tag = signal_key(boot,row["tag"])
-        brand = COMPANIES.get(row.get("company_id"),"")
-        product, basis = family(row)
-        if product:
-            yield brand,product,basis,tag
-            continue
-        appearance = row.get("appearance",-1)
-        kind = KINDS.get(appearance >> 6,"") if isinstance(appearance,int) else ""
-        source = "appearance" if kind else ""
-        if not kind:
-            try:
-                name = bytes.fromhex(row.get("name_hex","")).decode("utf8","ignore").lower()
-            except (ValueError,TypeError):
-                name = ""
-            for prefix, match in NAMES.items():
-                if name.startswith(prefix):
-                    kind,source = match,"name"
-                    break
-        if not kind and row.get("service","").lower() in ("1812","00001812-0000-1000-8000-00805f9b34fb"):
-            kind,source = KINDS[15],"service"
-        if brand or kind:
-            yield brand,kind,source,tag
+        facts = extract(row)
+        if facts:
+            yield (*evidence.resolve(facts),signal_key(boot,row["tag"]))
 
 
 def initialize(db):
@@ -82,21 +97,13 @@ def update(db, at, rows, boot):
         SELECT at,?,id,kind FROM events WHERE at=? AND kind IN ('first','return','lost')""",(day,at))
     db.execute("""UPDATE periods SET flagged=1 WHERE day=? AND id IN
         (SELECT id FROM candidates WHERE streak=3 AND confirmed=0)""",(day,))
-    db.executemany("""UPDATE profiles SET
-        brand=CASE WHEN ?1='' OR brand=?1 THEN brand WHEN brand='' THEN ?1 ELSE '?' END,
-        category=CASE WHEN ?2='' OR category=?2 THEN category WHEN category='' THEN ?2
-          WHEN category='AirPods' AND ?2 LIKE 'AirPods %' THEN ?2
-          WHEN category LIKE 'AirPods %' AND ?2='AirPods' THEN category
-          WHEN category='\u8033\u673a' AND ?2 LIKE 'AirPods%' THEN ?2
-          WHEN category LIKE 'AirPods%' AND ?2='\u8033\u673a' THEN category
-          WHEN category='\u624b\u673a' AND ?2='iPhone' THEN ?2
-          WHEN category='\u624b\u8868' AND ?2='Apple Watch' THEN ?2
-          ELSE '?' END,
-        evidence=CASE WHEN ?3='' OR (evidence='pairing' AND ?2 LIKE 'AirPods%')
-          THEN evidence ELSE ?3 END WHERE id=?4""",claims(rows,boot))
+    for row in rows:
+        evidence.save(db,day,signal_key(boot,row["tag"]),extract(row))
 
 
 def prune(db, cutoff):
+    db.execute("DELETE FROM radio_facts WHERE day<?",(cutoff,))
+    db.execute("DELETE FROM reception WHERE day<?",(cutoff,))
     db.execute("DELETE FROM periods WHERE day<?",(cutoff,))
     db.execute("DELETE FROM transitions WHERE day<?",(cutoff,))
     db.execute("DELETE FROM profiles WHERE id NOT IN (SELECT id FROM periods)")
@@ -121,6 +128,11 @@ def clock(at, days=False):
 
 def analyze(db, row, period):
     key = row["id"]
+    facts = evidence.period_facts(db,key,period)
+    row = dict(row)
+    row["brand"],row["category"],row["evidence"] = evidence.resolve(facts)
+    grade, reasons = evidence.explain(facts)
+    received = evidence.reception(db,key,period)
     events = db.execute("""SELECT at,day,kind FROM transitions
         WHERE id=? AND day>=? AND day<? ORDER BY at""",(key,*period)).fetchall()
     starts = [e["at"] for e in events if e["kind"]!="lost"]
@@ -157,35 +169,43 @@ def analyze(db, row, period):
         line += f"\uff1b\u6d88\u5931 {len(ends)} \u6b21\uff0c\u6700\u8fd1 {when(ends[-1])}"
     else:
         line += f"\uff1b\u6700\u540e\u6536\u5230 {when(row['finish'])}\uff0c\u672a\u786e\u8ba4\u6d88\u5931"
-    evidence = []
-    if row["brand"] not in ("","?"):
-        evidence.append("\u5382\u5546\u7f16\u53f7")
-    if row["category"]=="?":
-        evidence.append("\u8bbe\u5907\u7c7b\u522b\u76f8\u4e92\u77db\u76fe\uff0c\u4e0d\u63a8\u6d4b\u578b\u53f7")
-    if row["category"] not in ("","?"):
-        evidence.append({"pairing":"\u8033\u673a\u4ea7\u54c1\u4ee3\u7801","apple_gap":"Apple \u5382\u5546\u4e0e\u516c\u5f00\u7c7b\u522b","product_name":"\u5e7f\u64ad\u4ea7\u54c1\u540d","appearance":"\u8bbe\u5907\u7c7b\u522b","name":"\u540d\u79f0\u524d\u7f00","service":"\u516c\u5f00\u670d\u52a1"}.get(row["evidence"],"\u5e7f\u64ad"))
-    return dict(title=describe(row),reason=reason,times=line,
+    return dict(title=describe(row),reason=reason,times=line,cycle=room.cycle(starts),
+                confidence=evidence.confidence(facts,received.get("windows",0)),
                 pattern="\uff0c".join(patterns) or "\u8fd8\u6ca1\u6709\u81f3\u5c11 3 \u5929\u91cd\u590d\u7684\u51fa\u73b0\u6216\u6d88\u5931\u65f6\u6bb5",
-                evidence="\u3001".join(evidence) or "\u5e7f\u64ad\u4fe1\u606f\u4e0d\u8db3",number=row["num"])
+                evidence=reasons,grade=grade,reception=received,number=row["num"])
 
 
 def profiles(db, first, end, key=None):
     period = (first.isoformat(),end.isoformat())
     condition = " AND p.id=?" if key else ""
     rows = list(db.execute("""WITH totals AS (
-        SELECT p.id,num,brand,category,evidence,min(begin) AS begin,
+        SELECT p.id,num,max(EXISTS(SELECT 1 FROM reception r WHERE r.day=p.day AND r.id=p.id)) AS sampled,
+        max(EXISTS(SELECT 1 FROM radio_facts f WHERE f.day=p.day AND f.id=p.id)) AS hasfacts,
+        max(EXISTS(SELECT 1 FROM radio_facts f
+                WHERE f.day=p.day AND f.id=p.id AND f.source IN ('appearance','pairing','name'))) AS typed,
+        max(EXISTS(SELECT 1 FROM radio_facts f
+                WHERE f.day=p.day AND f.id=p.id AND f.source!='company')) AS specific,min(begin) AS begin,
         max(finish) AS finish,sum(hits) AS hits,sum(minutes) AS minutes,count(*) AS days,max(flagged) AS flagged,
         max(known) AS known FROM periods p JOIN daily_tags USING(day,id) JOIN profiles USING(id)
         WHERE p.day>=? AND p.day<?"""+condition+"""
         GROUP BY p.id), ranked AS (
-        SELECT *,row_number() OVER (ORDER BY flagged DESC,known DESC,days DESC,
-            (brand!='' OR category!='') DESC,hits DESC,num) AS priority FROM totals)
-        SELECT * FROM ranked ORDER BY (priority=1) DESC,
+        SELECT *,row_number() OVER (ORDER BY sampled DESC,flagged DESC,known DESC,days DESC,
+            specific DESC,hasfacts DESC,hits DESC,num) AS priority FROM totals)
+        SELECT * FROM ranked ORDER BY (priority=1) DESC,typed DESC,
             (SELECT count(*) FROM transitions WHERE id=ranked.id AND day>=? AND day<? AND kind='return') DESC,
             priority LIMIT 2""", (*period,key,*period) if key else (*period,*period)))
     return [analyze(db,row,period) for row in rows]
 
 
 def lines(items):
-    return ["\n".join([item["title"]+"\uff08"+item["reason"]+"\uff09",item["times"]]+
-            ([item["pattern"]] if not item["pattern"].startswith("\u8fd8\u6ca1\u6709") else [])) for item in items]
+    result = []
+    for item in items:
+        lines = [item["title"]+"\uff08"+item["reason"]+"\uff09",item["times"]]
+        if item["grade"]!="\u7c7b\u578b\u4e0d\u660e":
+            lines.append(item["confidence"]+" \xb7 "+item["grade"]+" \xb7 "+item["evidence"])
+        if item["reception"].get("windows",0)>=3:
+            lines.append(item["reception"]["description"])
+        if not item["pattern"].startswith("\u8fd8\u6ca1\u6709"):
+            lines.append(item["pattern"])
+        result.append("\n".join(lines))
+    return result

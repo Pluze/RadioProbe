@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Presence radar · RadioProbe</title><link rel="stylesheet" href="/radar.css"><script defer src="/radar.js"></script></head>
 <body>
-<header><a href="/">◉ &nbsp;RadioProbe <span>/ Studio</span></a><span class="grow"></span>
+<header><a href="/studio">◉ &nbsp;RadioProbe <span>/ Studio</span></a><a href="/play">Playground</a><span class="grow"></span>
 <output id="phase">Connecting</output><button id="toggle" disabled>Start monitor</button></header>
 <main>
 <div class="intro"><div><small>XIAO ESP32C6 &nbsp; / &nbsp; LOCAL RECEIVER</small><h1>Presence radar</h1></div>
@@ -44,6 +44,16 @@
 <h2>Wi-Fi channels <small id="survey"></small></h2><div id="wifi"></div><p>Results per channel · strongest RSSI in dBm. No Wi-Fi client identities.</p></section>
 <section><h2>Recent changes <small>LOCAL TIME</small></h2><div id="events"></div></section>
 </div>
+<section id="insights">
+<h2>Room patterns <small id="asOf">LOCAL TIME</small></h2>
+<div class="reports">
+<div><h3>Today's signal mix</h3><div id="mix"></div>
+<p><span class="strongKey">Strong</span> / Mid / Weak · average tags per scan in completed minutes. Thresholds at −55 and −72 dBm.</p></div>
+<div><h3>Unusual activity</h3><div id="baseline"></div><p id="context"></p>
+<p>Higher counts for two consecutive minutes above the rounded-up 90th percentile. Uses signals at −65 dBm or stronger. Missing minutes break the run.</p></div>
+<div><h3>Recurring signals · last 7 days</h3><div id="cycles"></div>
+<p>Estimates need four regular starts on one tag. Timing and signal strength cannot verify device identity.</p>
+<div id="support"></div></div></div></section>
 <section id="bulletins"><h2>Reports &amp; alerts <small id="bark">Checking Bark</small></h2>
 <div class="reports">
 <div><h3>Today</h3><div id="dailyStats"></div></div>
@@ -51,7 +61,7 @@
 <div><h3>Bark notifications</h3><div id="rules"></div>
 <label><input id="details" type="checkbox"> Request public BLE details about once a minute</label>
 <p>Uses active scans without pairing. Brand and type are estimates. Bark may include local signal numbers, estimated categories and observation times.</p>
-<p>Local time. Names and raw identifiers stay local. Allow two minutes for a baseline after startup. Tag changes without a sustained rise in strong signals are quiet. Alerts are grouped at most once every 15 minutes.</p></div>
+<p>Local time. Names and raw identifiers stay local. Allow two minutes after startup. With a baseline, new signals within the usual range need six consecutive scans. Tag changes without a sustained rise in strong signals are quiet. Alerts are grouped at most once every 15 minutes.</p></div>
 </div><p role="status" id="reportError"></p></section>
 <footer><div>Raw observations stay on this computer. Tags may rotate or change on restart. Counts do not identify people.
 Regular means seen in at least 60 scans over 15+ min. A lost signal means three clean missed scans. Closing this tab leaves the monitor running.</div><button id="clear" disabled>Clear history</button></footer>
