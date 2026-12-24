@@ -51,6 +51,8 @@ function showQuality(b){
     put("iqLevels","AC RMS "+fmt(q.ac_rms_dbfs)+" dBFS · DC "+fmt(q.dc_dbfs)+
         " dBFS · crest "+fmt(q.crest_db)+" dB");
     put("bandwidth",q.span99_khz==null?"No AC spectrum":"99% power span "+fmt(q.span99_khz)+" kHz");
+    put("toneOffset",q.tone ? "Tone offset "+(q.tone.offset_hz/1000).toFixed(3)+
+        " kHz · coherence "+q.tone.coherence.toFixed(3) : "No isolated stable tone");
     $("quality").hidden=false;
 }
 function draw(b,replay){
@@ -58,6 +60,7 @@ function draw(b,replay){
     if(sig!==signature){reset();signature=sig;}
     clearPrefix();
     frame=b;
+    $("centerTone").disabled=!b.quality?.tone;
     frame.replayed=replay;
     if($("enableDSP").checked&&$("origin").value==="burst")clearDSP("New burst · select Analyze once");
     const meta=b.ring;
@@ -192,7 +195,7 @@ function workspace(id){
     put("mode",sim?"SIMULATION":id==="air"?"BLE · MANUAL":hardware?"USB · IQ RECEIVER":"SYNTHETIC DEMO");
     $("mode").className=sim||id==="air"||!hardware?"demo":"";
     $("quality").hidden=true;
-    reset();frame=null;$("csv").disabled=$("save").disabled=true;
+    $("centerTone").disabled=true;reset();frame=null;$("csv").disabled=$("save").disabled=true;
     for(const k of ["peak","level","floor","duration","fps","clock","spacing","mid","left","right","decoded","errors"])put(k,"—");
     $("cloud").hidden=true;
     status("Ready");
@@ -374,22 +377,28 @@ function virtualDAC(x,bits){
 }
 function channelize(x,fs,hz,d){
     if(!Number.isFinite(hz)||Math.abs(hz)>=fs/2)throw Error("Tuning must be inside the sampled span");
-    const mixed=x.map(([i,q],k)=>{
+    if(d===1)return x.map(([i,q],k)=>{
         const t=2*Math.PI*hz*k/fs,c=Math.cos(t),s=Math.sin(t);
         return [i*c+q*s,q*c-i*s];
     });
-    if(d===1)return mixed;
+
     // Symmetric Hann-windowed sinc, cutoff at 0.4 of the output sample rate.
     const m=8*d,h=[];
     for(let j=-m;j<=m;j++)
         h.push((.5+.5*Math.cos(Math.PI*j/m))*(j?Math.sin(.8*Math.PI*j/d)/(Math.PI*j):.8/d));
     const gain=h.reduce((a,b)=>a+b,0),result=[];
+    // Factor the oscillator into a tap phase and one phase per output.
+    const omega=2*Math.PI*hz/fs;
+    const re=h.map((v,j)=>v*Math.cos(omega*j)/gain);
+    const im=h.map((v,j)=>-v*Math.sin(omega*j)/gain);
     for(let k=0;k+h.length<=x.length;k+=d){
         let i=0,q=0;
         for(let j=0;j<h.length;j++){
-            i+=mixed[k+j][0]*h[j];q+=mixed[k+j][1]*h[j];
+            const a=x[k+j][0],b=x[k+j][1];
+            i+=a*re[j]-b*im[j];q+=a*im[j]+b*re[j];
         }
-        result.push([i/gain,q/gain]);
+        const c=Math.cos(omega*k),s=Math.sin(omega*k);
+        result.push([i*c+q*s,q*c-i*s]);
     }
     if(result.length<32)throw Error("Too few output samples. Reduce decimation or use a longer burst.");
     return result;
@@ -567,6 +576,7 @@ function disableDSP(){
 function changeInput(){
     const source=$("origin").value;
     $("sampleLabel").hidden=$("dacLabel").hidden=source==="burst";
+    $("centerTone").hidden=source!=="burst";
     $("toneLabel").hidden=source!=="tone";$("customLabel").hidden=source!=="csv";
     clearDSP();
 }
@@ -577,6 +587,12 @@ $("enableDSP").onchange=()=>{
 $("origin").onchange=changeInput;
 for(const id of ["dc","custom","sampleRate","dac","toneHz","mix","dec","detect","gate"])
     $(id).oninput=()=>clearDSP();
+$("centerTone").onclick=()=>{
+    const tone=frame?.quality?.tone;
+    if(!tone || $("origin").value!=="burst")return;
+    $("mix").value=String(tone.offset_hz/1000);
+    $("analyze").click();
+};
 $("verifyDSP").onclick=()=>{
     try{put("testResult",dspChecks());$("testResult").className="";}
     catch(e){put("testResult",e.message);$("testResult").className="error";}

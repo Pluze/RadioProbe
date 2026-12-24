@@ -343,3 +343,42 @@ class RollingTests(TestCase):
         window = np.hanning(len(y))
         power = abs(np.fft.fftshift(np.fft.fft(y*window, 256))/window.sum())**2
         np.testing.assert_allclose(spectrum, power, atol=1e-11)
+
+
+class CompactReceiverTests(TestCase):
+    def test_dense_pair_roundtrip_and_failure(self):
+        from radioprobe.sdr import unified_capture
+        from unittest.mock import Mock
+        board = Mock()
+        words = [(i | ((1023-i)<<10)) for i in range(1024)]
+        payload = b''.join((x | y<<20).to_bytes(5,'little')
+                           for x,y in zip(words[::2],words[1::2]))
+        frames = []
+        for off in range(0,1024,128):
+            part = payload[off*5//2:off*5//2+320]
+            frames.append(dict(type="sample",offset=off,count=1024,mhz=2437,rate=40,
+                               iq=part.hex(),crc=zlib.crc32(part),pair20=True))
+        board.run.return_value = frames+[dict(type="done",status="complete")]
+        for bits in (10,8):
+            burst = unified_capture(board,2437,40,1024,bits,pair20=True)
+            def lane(v):
+                return ((v if v<512 else v-1024)>>(10-bits))/(1<<(bits-1))
+            np.testing.assert_array_equal(burst.iq,[lane(i)-1j*lane(1023-i) for i in range(1024)])
+        frames[-1]["crc"] ^= 1
+        with self.assertRaises(ValueError):
+            unified_capture(board,2437,40,1024,10,pair20=True)
+        frames[-1]["crc"] ^= 1
+        frames[1]["pair20"] = False
+        with self.assertRaises(ValueError):
+            unified_capture(board,2437,40,1024,10,pair20=True)
+
+    def test_sub_bin_tone_and_rejection(self):
+        def estimate(iq):
+            return Burst(2437,40,10,iq,"test",utc()).spectrum()["quality"]["tone"]
+        t = np.arange(4096)/40e6
+        for freq in (-2345678, 1456789):
+            tone = .4*np.exp(2j*np.pi*t*freq)
+            self.assertAlmostEqual(estimate(tone)["offset_hz"],freq,delta=1)
+        self.assertIsNone(estimate(tone+np.conj(tone)*.8))
+        self.assertIsNone(estimate(np.zeros_like(tone)))
+        self.assertIsNone(estimate(np.random.default_rng(41).normal(0,.1,len(t))+.1j))

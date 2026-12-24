@@ -62,7 +62,7 @@
 <label>Channel filter<select id="dec"><option value="1">Wide · 1x</option><option value="2">FIR · 2x</option><option value="4">FIR · 4x</option><option value="8">FIR · 8x</option><option value="16">FIR · 16x</option></select></label>
 <label>Detector<select id="detect"><option value="am">AM · envelope</option><option value="fm">FM · frequency</option><option value="phase">Phase · radians</option><option value="power">Power · dBFS</option></select></label>
 <label>Level gate · dBFS<input type="number" id="gate" min="-120" max="3" value="-25"></label>
-<button id="analyze">Analyze once</button><button id="verifyDSP">Self-test</button>
+<button id="centerTone" disabled>Center tone</button><button id="analyze">Analyze once</button><button id="verifyDSP">Self-test</button>
 </div>
 <output id="testResult" aria-live="polite"></output>
 <output id="dspInfo" aria-live="polite">Waiting for a burst</output>
@@ -110,7 +110,7 @@
 <div>Median bin · dBFS<strong id="floor">—</strong></div><div>RF time · &micro;s<strong id="duration">—</strong></div>
 <div>Bursts / s<strong id="fps">—</strong></div></div>
 <section><div class="row"><h2>Spectrum <small id="spacing"></small></h2><label><input type="checkbox" id="hold" checked> Peak hold</label><small id="cursor"></small><button id="csv" disabled>Save spectrum</button><button id="reset">Reset traces</button></div>
-<div id="quality" class="row" hidden><b id="qualityState"></b><span id="iqLevels"></span><span id="bandwidth"></span></div>
+<div id="quality" class="row" hidden><b id="qualityState"></b><span id="iqLevels"></span><span id="bandwidth"></span><span id="toneOffset"></span></div>
 <canvas id="fft" width="1200" height="248" aria-label="Hann spectrum in dBFS"></canvas>
 <div class="axis"><span id="left"></span><span id="mid"></span><span id="right"></span></div>
 <div class="row"><h2>Waterfall <small>NEWEST FIRST · ONE ROW PER BURST</small></h2><span class="key">−100 <i></i> 0 dBFS</span></div>

@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from io import BytesIO
+from functools import lru_cache
 import json
 import os
 import re
@@ -39,6 +40,39 @@ def unpack(payload, bits):
     return (pairs[:, 0] - 1j * pairs[:, 1]) / (1 << (bits - 1))
 
 
+@lru_cache(maxsize=8)
+def _window(n):
+    w = np.hanning(n)
+    w.flags.writeable = False
+    return w
+
+
+def tone_estimate(ac, amplitude, rate):
+    """Refine one isolated tone using phase over a half-record lag."""
+    n = len(ac)
+    peak = int(np.argmax(amplitude))
+    if peak < 2 or peak >= n-2 or abs(peak-n//2) < 3:
+        return None
+    power = amplitude**2
+    total = power.sum()
+    if not total or power[peak-1:peak+2].sum() < .95*total:
+        return None
+    lag = n//2
+    left, right = ac[:-lag], ac[lag:]
+    cross = np.vdot(left, right)
+    norm = np.sqrt(np.vdot(left, left).real*np.vdot(right, right).real)
+    if not norm or abs(cross) < .98*norm:
+        return None
+    # The FFT chooses the nearest phase branch; reject inconsistent peaks.
+    coarse = (peak-n//2)/n
+    turns = np.angle(cross)/(2*np.pi)
+    refined = (turns + round(coarse*lag-turns))/lag
+    if abs(refined-coarse)*n > .52:
+        return None
+    return dict(offset_hz=round(float(refined*rate*1e6), 2),
+                coherence=round(min(1., float(abs(cross)/norm)), 5))
+
+
 def burst_quality(iq, bits, rate, ac, amplitude):
     """Describe one capture, before display pooling. Values are uncalibrated."""
     def db(value):
@@ -70,11 +104,13 @@ class Burst:
 
     def spectrum(self):
         n = len(self.iq)
-        window = np.hanning(n)
+        window = _window(n)
         iq = self.iq.astype(np.complex128, copy=False)
         ac = iq - iq.mean()
         amplitude = np.abs(np.fft.fftshift(np.fft.fft(ac * window))) / window.sum()
         quality = burst_quality(iq, self.bits, self.rate, ac, amplitude)
+        quality["tone"] = (None if quality["flat"] or quality["near_full_scale"]
+                           else tone_estimate(ac, amplitude, self.rate))
         db = 20 * np.log10(np.maximum(amplitude, 1e-7))
         peak = int(np.argmax(db))
         # Peak pooling for display only. Keep full precision IQ for export.
@@ -255,7 +291,7 @@ def ring_stats(row):
     return dict(**data,frozen=row["frozen"])
 
 
-def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_event=None):
+def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_event=None, *, pair20=False):
     """One protocol-1 job, with the caller retaining exclusive USB ownership."""
     settings(mhz,rate,count,bits)
     if mhz not in range(2412,2463,5):
@@ -266,6 +302,11 @@ def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_even
     ring = duration_ms is not None
     params = dict(mhz=mhz,rate=rate,count=count)
     stats = None
+    if pair20:
+        params["pair20"] = True
+    stride = 5 if pair20 else 6  # bytes per two complex samples
+    chunk = (112 if ring else 128) if pair20 else (96 if ring else 112)
+    size = count//2*stride
     if ring:
         if type(duration_ms) is not int or not 100<=duration_ms<=8000 or count>8192:
             raise ValueError("Rolling IQ needs 100-8000 ms and at most 8192 samples")
@@ -280,12 +321,18 @@ def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_even
         part = bytes.fromhex(row["iq"])
         if (any(type(row.get(k)) is not int for k in ("mhz", "rate", "count", "offset", "crc")) or
                 (row["mhz"],row["rate"],row["count"])!=(mhz,rate,count) or
-                row["offset"]*3!=len(data) or len(part)!=min(288 if ring else 336,count*3-len(data)) or
-                not part or max(part[2::3])>15 or zlib.crc32(part)!=row["crc"]):
+                row.get("pair20", False) is not pair20 or row["offset"]*stride!=2*len(data) or
+                len(part)!=min(chunk//2*stride,size-len(data)) or
+                not part or (not pair20 and max(part[2::3])>15) or zlib.crc32(part)!=row["crc"]):
             raise ValueError("Invalid IQ chunk or CRC")
         data.extend(part)
-    if not complete or len(data)!=count*3:
+    if not complete or len(data)!=size:
         raise ValueError("Incomplete IQ acquisition")
+    if pair20:
+        iq = unpack(data, 10)
+        if bits == 8:
+            iq = (np.floor(iq.real*128) + 1j*np.ceil(iq.imag*128))/128
+        return Burst(mhz,rate,bits,iq,"RadioProbe",stamp,stats)
     octets = np.frombuffer(data,dtype=np.uint8).reshape(-1,3).astype(np.int32)
     words = octets[:,0] | octets[:,1]<<8 | octets[:,2]<<16
     def component(shift):

@@ -496,3 +496,25 @@ Repeated frames may be counted. AP filtering, sleep and loss may hide
 frames entirely. These are not router WAN packet classifications.
 Only counters and prefix classes leave the probe. No MACs or bridge IDs
 are exported. Legacy frames without these fields have unknown coverage.
+
+### Optional compact C6 burst transfer
+
+If system.info advertises iq_pair20 true, a client can request pair20 true
+for sdr.iq or sdr.ring with an even count. Studio negotiates this automatically.
+Without the option the legacy layout and chunk sizes remain unchanged.
+Each compact sample frame echoes pair20 true. Two successive words are
+encoded in five little-endian bytes, low to high: I0, Q0, I1, Q1, ten bits
+per signed lane. No quantization occurs on the board. CRC32 covers the
+packed bytes before hex encoding. Offset and count remain complex sample
+units. A full burst chunk holds 128 samples, a ring chunk 112. Only the last
+chunk can be shorter. A wrong format, offset, size or CRC invalidates the burst.
+Capture timing, freeze and cancellation are unchanged. Integrated stream
+readings are not IQ pairs and do not support this option.
+
+Studio uses a Hann FFT peak to resolve half-record phase ambiguity for
+isolated tones. The offset is relative to the nominal center, not a measured
+oscillator error. Estimates require at least 95% of windowed power in three
+bins and 0.98 normalized coherence, away from DC, clipping and band edges.
+Center tone sets the digital mixer and analyzes a copy; stored IQ and tuner
+settings remain unchanged. No LTE waveform, reference cell or S31-specific
+DMA engine is required.
