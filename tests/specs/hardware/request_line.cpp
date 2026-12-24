@@ -1,3 +1,4 @@
+#include "ArpReply.h"
 #include "RequestLine.h"
 #include "CsiBins.h"
 #include "LinkTarget.h"
@@ -7,6 +8,21 @@
 #include <cstring>
 
 int main() {
+  ArpPeer peer{{2},{4},5,6};
+  uint8_t pkt[62]={0x88,2};
+  pkt[4]=2; pkt[10]=4;
+  uint8_t arp[]={170,170,3,0,0,0,8,6,0,1,8,0,6,4,0,2};
+  memcpy(pkt+26,arp,16);
+  memcpy(pkt+48,&peer.gateway,4);
+  memcpy(pkt+58,&peer.local,4);
+  pkt[52]=2;
+  assert(peer.matches(pkt,62));
+  for (size_t n=0;n<62;n++) assert(!peer.matches(pkt,n));
+  for (int j : {1,4,10,41,48,52,58}) {
+    pkt[j]^=1;
+    assert(!peer.matches(pkt,62));
+    pkt[j]^=1;
+  }
   int8_t raw[2048] = {127, 127, 127, 127, 3, -4};
   uint32_t bins[32];
   assert(!binPower(raw, 66, bins) && !binPower(raw, 69, bins));

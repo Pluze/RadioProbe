@@ -46,6 +46,7 @@ static const char *measure(const Job &job) {
   wifi_ap_record_t ap{};
   if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK || ap.primary != channel ||
       ap.authmode != WIFI_AUTH_OPEN || memcmp(ap.bssid, bssid, sizeof(bssid))) return "link_lost";
+  if (job.fast) return fastPath(job, bssid, channel);
   for (int seq = 0; seq < job.target.samples && cancelled != id; ++seq) {
     if (WiFi.status() != WL_CONNECTED) return "link_lost";
     uint32_t begin = millis();

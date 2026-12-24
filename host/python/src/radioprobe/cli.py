@@ -24,7 +24,10 @@ def main():
                         help="Include the probe gateway echo in wifi.compare")
     parser.add_argument("--probe-channel", type=int, choices=range(1, 15),
                         help="Only join open matches on this channel with wifi.path or --gateway")
+    parser.add_argument("--arp-1hz", action="store_true", help="Probe assigned gateway ARP at 1 Hz")
     args = parser.parse_args()
+    if args.arp_1hz and "wifi.path" not in args.operations:
+        parser.error("--arp-1hz requires wifi.path")
     if args.probe_channel is not None and not args.gateway and "wifi.path" not in args.operations:
         parser.error("--probe-channel requires wifi.path or --gateway")
     if args.gateway and "wifi.compare" not in args.operations:
@@ -63,6 +66,11 @@ def main():
                 params = dict(tag=args.tag, profile=args.profile) if op == "gatt.read" else {}
                 if op in ("wifi.check", "wifi.path"):
                     params = dict(ssid_hex=args.open_ssid.encode().hex(), samples=args.samples)
+                    if op == "wifi.path" and args.arp_1hz:
+                        info, = board.run("system.info")
+                        if info.get("path_arp_hz") != 1:
+                            raise RuntimeError("Firmware lacks 1 Hz ARP")
+                        params["arp_1hz"] = True
                     if op == "wifi.path" and args.probe_channel is not None:
                         params["channel"] = args.probe_channel
                 for frame in board.run(op, **params):

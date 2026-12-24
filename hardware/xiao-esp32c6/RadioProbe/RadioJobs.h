@@ -4,7 +4,7 @@
 #include "LinkTarget.h"
 
 enum Operation { WifiSurvey, WifiList, WifiCheck, WifiPath, FixedCsi, BleSurvey, BleDetails, BleRaw, BleExt, Csi, Gatt, Energy, Watch, Wpan, BleTrend, Activity, SensorStart, SensorStop, SensorBurst, StreamIQ, IQ };
-struct Job { int id; Operation operation; char tag[13]; bool fixture; unsigned mhz, rate, count, duration; LinkTarget target; };
+struct Job { int id; Operation operation; char tag[13]; bool fixture; bool fast; unsigned mhz, rate, count, duration; LinkTarget target; };
 extern QueueHandle_t jobs;
 extern SemaphoreHandle_t output;
 extern std::atomic<int> active, cancelled, ringJob, freezeJob;
@@ -28,3 +28,4 @@ const char *checkLink(const Job &job);
 
 const char *iqStream(const Job &job);
 const char *iqBurst(const Job &job);
+const char *fastPath(const Job &, const uint8_t *, int);
