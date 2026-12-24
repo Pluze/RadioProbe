@@ -85,7 +85,14 @@ def gateway_fields(frame):
     if ("gateway_ms" not in frame or type(lead) is not int or lead < 0 or
             (ms is not None and (type(ms) is not int or not -1 <= ms <= lead))):
         raise ValueError("Invalid gateway measurement")
-    return dict(gateway_ms=ms, gateway_lead_ms=lead)
+    result = dict(gateway_ms=ms, gateway_lead_ms=lead)
+    if "arp_ms" in frame or "round_ms" in frame:
+        arp, duration = frame.get("arp_ms"), frame.get("round_ms")
+        if ("arp_ms" not in frame or type(duration) is not int or duration < max(400, lead)
+                or (arp is not None and (type(arp) is not int or not -1 <= arp < 400))):
+            raise ValueError("Invalid ARP measurement")
+        result.update(arp_ms=arp, round_ms=duration)
+    return result
 
 
 def recovered_runs(rounds):

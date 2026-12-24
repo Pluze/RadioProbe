@@ -211,3 +211,27 @@ class Connectivity(unittest.TestCase):
             port.return_value.write.return_value = 0
             with self.assertRaises(OSError):
                 board.send("system.info")
+
+class ArpContract(unittest.TestCase):
+    def test_reply_timeout_and_missing(self):
+        from radioprobe.connectivity import gateway_fields
+        row = dict(gateway_ms=5, gateway_lead_ms=6, round_ms=401)
+        for value in (0, 399, -1, None):
+            self.assertEqual(gateway_fields(dict(row, arp_ms=value))["arp_ms"], value)
+        for value in (False, -2, 400, 0.5):
+            with self.assertRaises(ValueError):
+                gateway_fields(dict(row, arp_ms=value))
+        with self.assertRaises(ValueError):
+            gateway_fields(row)
+
+    def test_phase_boundaries_gaps_and_unavailable_arp(self):
+        from radioprobe.pathwatch import summarize
+        def row(seq, v, arp=-1):
+            return dict(type="sample", seq=seq, epoch=seq, boot=1, arp_ms=arp,
+                        tcp1_ms=v, tcp2_ms=v, host_ms=[v,v], gateway_ms=-1)
+        result = summarize([row(19,5,0),row(20,-1),row(21,-1,None),
+                            row(22,None),row(23,-1),row(309,-1)], 0)
+        self.assertEqual(result["paired"],5)
+        self.assertEqual(result["phase"]["inside"],dict(samples=3,failed=2))
+        self.assertEqual(result["arp"]["joint_failure"],dict(reply=0,timeout=3,missing=1))
+        self.assertEqual([e["observed_onset"] for e in result["segments"]],[True,False,False])

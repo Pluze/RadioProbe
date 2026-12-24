@@ -411,3 +411,37 @@ A silent gateway may filter ICMP. Compare replies with working rounds on
 the same link before interpreting missed replies.
 
 See the [Wi-Fi compatibility decision](../changes/wifi-check.md) before adding automatic surveys.
+
+### One-second first-hop observations
+
+Require system.info field `path_arp_hz: 1` before opting in. Older boards
+may ignore extra parameters. Example for an authorized open network:
+
+    {"id":29,"op":"wifi.path","ssid_hex":"4c6162","samples":60,"arp_1hz":true}
+
+The CLI accepts `wifi.path --arp-1hz --open-ssid Lab --samples 60`.
+The same 1–240 sample limit applies. Without this flag timing is unchanged.
+One request per round targets only the assigned on-link gateway. The radio
+matches a downlink ARP reply for this station and AP within 400 ms. No
+address or packet data is returned. ARP has no transaction identifier;
+a late, unsolicited or proxy reply is possible. A missing observation
+cannot distinguish radio loss, filtering and gateway failure.
+`arp_ms` is 0–399 ms from round start, -1 for no matching reply, null if
+the request could not be issued. ICMP runs during that window. The two
+fixed TCP attempts start after ICMP and share a 450 ms budget. The
+`gateway_lead_ms` field now includes ARP setup. `round_ms` covers the whole
+round before USB output. Check cadence with (t_ms - gateway_lead_ms) modulo
+2^32. Cancellation is checked between socket polls and during idle waits.
+Setup or socket failures may end a job with gateway_unavailable, arp_setup
+or socket_unavailable. Rejoining between jobs leaves unmeasured time.
+
+Python radioprobe.pathwatch.watch uses the previous sample's USB arrival
+minus round_ms to schedule the next pair of host connections. skew_ms
+estimates host start offsets relative to round start, not TCP start.
+Transport latency limits precision. The first row or either absolute offset
+over 100 ms produces null host_ms. summarize(rows, origin, period, window)
+takes Unix seconds and a fixed half-window in seconds. It separates
+fully paired samples, partial results and missing observations. Gaps
+break segments. Only observed_onset segments have a preceding paired
+success. Studio comparison and legacy agent workflows retain their
+existing slower timing and do not request this opt-in mode.
