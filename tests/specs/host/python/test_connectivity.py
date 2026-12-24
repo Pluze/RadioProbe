@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from radioprobe import Device
-from radioprobe.connectivity import classify, compare, experiment, network
+from radioprobe.connectivity import classify, compare, experiment, network, recovered_runs
 
 
 class Board:
@@ -23,6 +23,17 @@ class Board:
                        tcp1_ms=-1, tcp2_ms=-1, ssid_hex="4142")
 
 
+class PathBoard(Board):
+    def run(self, op, **params):
+        if op == "system.info":
+            info, = super().run(op, **params)
+            yield dict(info, capabilities=["wifi.path"])
+            return
+        self.request = op, params.get("channel")
+        for row in super().run(op, **params):
+            yield dict(row, gateway_ms=[0, -1, None][row["seq"]], gateway_lead_ms=405)
+
+
 class Connectivity(unittest.TestCase):
     def test_names(self):
         for raw in ("", "ff", "41"*32):
@@ -33,6 +44,21 @@ class Connectivity(unittest.TestCase):
                 network(dict(ssid_hex=raw, auth_mode=0, open=True))
         with self.assertRaises(ValueError):
             network(dict(ssid_hex="41", auth_mode=1, open=True))
+
+    def test_shared_failure_requires_recovery_and_baseline(self):
+        def runs(*outcomes, step=3):
+            return recovered_runs([dict(seq=i, outcome=v, utc=f"2026-01-01T00:00:{step*i:02d}+00:00")
+                                   for i, v in enumerate(outcomes)])
+        failed = "both_failed"
+        result, = runs("ok", failed, failed, "ok")
+        self.assertEqual(result["rounds"], 2)
+        self.assertEqual(result["recovery_utc"], "2026-01-01T00:00:09+00:00")
+        self.assertFalse(runs("ok", failed))
+        self.assertFalse(runs(failed, "ok"))
+        self.assertFalse(runs("ok", failed, "ok", step=6))
+        for gap in ("probe_failed", "host_failed", "unpaired", "partial"):
+            self.assertFalse(runs("ok", gap, failed, "ok"))
+            self.assertFalse(runs("ok", failed, gap, "ok"))
 
     def test_outcomes(self):
         self.assertEqual(classify([1, 2], [-1, -1]), "host_failed")
@@ -55,6 +81,45 @@ class Connectivity(unittest.TestCase):
         board.boot += 1
         with self.assertRaisesRegex(RuntimeError, "restarted"):
             list(it)
+
+    @patch("radioprobe.connectivity.tcp", return_value=10)
+    def test_gateway_opt_in_and_redaction(self, tcp):
+        board = PathBoard()
+        for value in (1, "yes", None):
+            with self.assertRaises(ValueError):
+                list(compare(board, "41", 1, gateway=value))
+        for channel in (True, 0, 15, 1.5):
+            with self.assertRaises(ValueError):
+                list(compare(board, "41", 1, gateway=True, channel=channel))
+        with self.assertRaisesRegex(ValueError, "lacks wifi.path"):
+            list(compare(Board(), "41", 1, gateway=True))
+        tcp.assert_not_called()
+        rows = list(compare(board, "41", 3, gateway=True, channel=1))
+        self.assertEqual(board.request, ("wifi.path", 1))
+        self.assertEqual([r["gateway_ms"] for r in rows if r["kind"] == "round"], [0, -1, None])
+        self.assertEqual(rows[-1]["gateway"], dict(reply=1, no_reply=1, unavailable=1))
+        self.assertEqual(rows[-1]["counts"], dict(probe_failed=1, unpaired=2))
+        self.assertNotIn("ssid", str(rows))
+        self.assertNotIn("gateway", str(list(compare(Board(), "41", 1))))
+        with self.assertRaisesRegex(ValueError, "Unexpected probe channel"):
+            list(compare(board, "41", 1, gateway=True, channel=6))
+
+    @patch("radioprobe.device.serial.Serial")
+    def test_invalid_gateway_cancels(self, port):
+        import json
+        with Device("test") as board:
+            for row in ({}, {"gateway_ms": False}, {"gateway_ms": -2},
+                        {"gateway_ms": 4}, {"gateway_ms": 1, "gateway_lead_ms": -1}):
+                request = board.next_id
+                sample = dict(id=request, type="sample", seq=0, gateway_lead_ms=3)
+                sample.update(row)
+                port.return_value.read_until.side_effect = [
+                    json.dumps(frame).encode() + b"\n" for frame in
+                    (dict(id=request, type="accepted"), sample)]
+                with self.assertRaisesRegex(ValueError, "gateway"):
+                    list(board.run("wifi.path", ssid_hex="41", samples=1))
+                cancel = json.loads(port.return_value.write.call_args[0][0])
+                self.assertEqual((cancel["op"], cancel["job_id"]), ("job.cancel", request))
 
     def test_busy_and_recovery(self):
         studio = SimpleNamespace(lock=Lock(), radio="sdr", cancel_radio=Event(),

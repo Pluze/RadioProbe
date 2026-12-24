@@ -58,6 +58,14 @@ class ParityTests(unittest.TestCase):
                 list(board.run("wifi.sense"))
             self.assertEqual(list(board.run("system.info"))[0]["protocol"], 1)
 
+            params.update(samples=3, channel=1)
+            path = list(board.run("wifi.path", **params))[1:-1]
+            self.assertEqual([r["gateway_ms"] for r in path], [0, -1, None])
+            self.assertEqual(path[1]["t_ms"] - path[1]["gateway_lead_ms"], 12000)
+            with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                list(board.run("wifi.path", **params))
+            self.assertEqual(list(board.run("system.info"))[0]["protocol"], 1)
+
     def test_energy_change(self):
         from radioprobe.monitor import compare, fingerprint
         rows = [dict(type="sample", seq=i, t_ms=i*90, first_channel=11, dwell_us=2048,

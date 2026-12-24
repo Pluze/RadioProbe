@@ -1,6 +1,7 @@
 #include "RequestLine.h"
 #include "CsiBins.h"
 #include "LinkTarget.h"
+#include "GatewayEcho.h"
 #include "Advertisements.h"
 #include <cassert>
 #include <cstring>
@@ -15,6 +16,29 @@ int main() {
   unsigned sum = 0;
   for (unsigned v : bins) sum += v;
   assert(sum == 1022 * 32768 && bins[31] == 32 * 32768);
+  const uint32_t station = 0xc000020a, mask = 0xffffff00, router = 0xc0000201;
+  assert(localGateway(station, mask, router));
+  assert(!localGateway(station, mask, station));
+  assert(!localGateway(station, mask, 0xc00002ff));
+  assert(!localGateway(station, mask, 0xc0000200));
+  assert(!localGateway(station, mask, 0xc0000301));
+  assert(!localGateway(station, 0, router));
+  assert(!localGateway(station, 0xff00ff00, router));
+  assert(!localGateway(0xe0000002, mask, 0xe0000001));
+  uint8_t request[12] = {8,0,0,0,1,2,3,4,5,6,7,8};
+  uint8_t reply[32] = {0x45};
+  reply[9] = 1;
+  memcpy(reply + 24, request + 4, 8);
+  assert(gatewayReply(reply, sizeof(reply), request));
+  assert(!gatewayReply(reply, sizeof(reply)-1, request));
+  reply[20] = 8;
+  assert(!gatewayReply(reply, sizeof(reply), request));
+  reply[20] = 0;
+  reply[31] ^= 1;
+  assert(!gatewayReply(reply, sizeof(reply), request));
+  reply[31] ^= 1;
+  reply[0] = 0x4f;
+  assert(!gatewayReply(reply, sizeof(reply), request));
   LinkTarget target{};
   assert(!target.parse(nullptr, 1) && !target.parse("", 1));
   assert(!target.parse("00", 1) && !target.parse("6z", 1) && !target.parse("6", 1));

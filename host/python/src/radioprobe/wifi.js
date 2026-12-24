@@ -7,11 +7,21 @@ async function request(data) {
     if (!response.ok) throw Error(result.error || "Check the device and retry.");
     return result;
 }
+const channels = new Map();
+function selectChannel() {
+    const field = byId("channel");
+    field.replaceChildren(new Option("Strongest match",""));
+    for (const [number,level] of channels.get(byId("ap").value) || [])
+        field.add(new Option("Ch "+number+" · "+level+" dBm",String(number)));
+    controls();
+}
 function controls() {
     byId("scan").disabled = busy;
     byId("stop").disabled = !busy;
     byId("ap").disabled = busy || byId("ap").options.length < 2;
     byId("samples").disabled = busy;
+    byId("gateway").disabled = busy;
+    byId("channel").disabled = busy || !byId("gateway").checked || !byId("ap").value;
     byId("start").disabled = busy || !byId("ap").value;
     byId("link").disabled = busy || byId("link").options.length < 2;
     byId("sense").disabled = busy || !byId("link").value;
@@ -21,11 +31,22 @@ function show(result) {
     const counts = result.summary.counts;
     byId("summary").textContent = result.summary.rounds+" rounds · "+
         Object.entries(counts).map(([k,v])=>k.replaceAll("_"," ")+" "+v).join(" · ");
+    const runs = result.summary.recovered_runs || [];
+    if (counts.both_failed) byId("summary").textContent +=
+        " · Shared failure runs with recovery and prior success "+runs.length;
+    const gateway = result.summary.gateway;
+    if (gateway) byId("summary").textContent += " · Gateway replies "+gateway.reply+
+        " · No reply "+gateway.no_reply+" · Unavailable "+gateway.unavailable;
     const times = pair => pair ? pair.map(v=>v<0?"—":v).join(" / ") : "unpaired";
     for (const r of result.rounds) {
         const p = document.createElement("p");
         p.textContent = r.utc.slice(11,19)+" UTC · "+r.rssi_dbm+" dBm · Probe "+times(r.probe_ms)+
-            " · Host "+times(r.host_ms)+" · "+r.outcome.replaceAll("_"," ");
+            " · Ch "+r.channel+" · Host "+times(r.host_ms);
+        if (r.host_ms) p.textContent += " · "+r.outcome.replaceAll("_"," ");
+        if (gateway) {
+            const ms = r.gateway_ms;
+            p.textContent += " · Gateway "+(ms == null ? "unavailable" : ms < 0 ? "no reply" : ms+" ms");
+        }
         byId("rows").append(p);
     }
 }
@@ -57,11 +78,16 @@ async function run(scan, sense=false) {
     byId("notice").textContent = "";
     byId("status").textContent = scan ? "Listening" : sense ? "Measuring CSI" : "Comparing";
     if (scan) link.replaceChildren(new Option("Choose your access point",""));
-    if (scan) ap.replaceChildren(new Option("Choose an open network",""));
+    if (scan) {
+        ap.replaceChildren(new Option("Choose an open network",""));
+        channels.clear();
+        selectChannel();
+    }
     controls();
     try {
         const result = await request(sense ? {action:"sense",ssid_hex:link.value} : scan ? {action:"list"} :
-            {action:"compare",ssid_hex:ap.value,samples:Number(samples.value)});
+            {action:"compare",ssid_hex:ap.value,samples:Number(samples.value),gateway:byId("gateway").checked,
+             channel:byId("gateway").checked ? Number(byId("channel").value)||null : null});
         if (result.cancelled) {
             byId("status").textContent = "Stopped";
             byId("summary").textContent = "Cancelled. No complete report.";
@@ -71,6 +97,11 @@ async function run(scan, sense=false) {
             const seen = new Set();
             for (const net of result.networks.sort((a,b)=>b.rssi_dbm-a.rssi_dbm)) {
                 const key = net.ssid_hex+"/"+net.auth_mode;
+                if (net.open && net.ssid_hex) {
+                    if (!channels.has(net.ssid_hex)) channels.set(net.ssid_hex,new Map());
+                    const levels = channels.get(net.ssid_hex);
+                    if (!levels.has(net.channel)) levels.set(net.channel,net.rssi_dbm);
+                }
                 if (seen.has(key)) continue;
                 seen.add(key);
                 const label = (net.ssid || "Hidden")+" · "+(net.open?"open":"protected")+
@@ -96,7 +127,8 @@ byId("sense").onclick = ()=>run(false,true);
 byId("link").onchange = controls;
 byId("scan").onclick = ()=>run(true);
 byId("start").onclick = ()=>run(false);
-byId("ap").onchange = controls;
+byId("ap").onchange = selectChannel;
+byId("gateway").onchange = controls;
 byId("stop").onclick = async ()=>{
     try {
         const result = await request({action:"stop"});

@@ -24,6 +24,7 @@ request. Consumers should wait for the target job's terminal frame.
 | Operation | Meaning |
 |---|---|
 | wifi.check | Associate with a specified open network, measure two TCP handshakes per round and disconnect. |
+| wifi.path | Opt in to a local gateway echo before each pair of TCP handshakes. |
 | wifi.list | Explicit passive survey with network names and authentication mode. |
 | wifi.scan | Passive survey. One sample per scan result, with zero-based seq, channel, rssi_dbm and t_ms (32-bit board uptime at result reporting). |
 | ble.observe | Two-second passive scan. A single summary gives devices (distinct scan entries) and report time. |
@@ -375,5 +376,28 @@ or an in-flight connect. The worker disconnects and stops Wi-Fi on exit.
 Closing USB alone leaves the bounded job running. Errors include
 `sensor_active`, `station_setup`, `scan_failed`, `open_ap_missing`, `join_timeout`,
 `link_lost` and `wifi_release`. A complete job may contain failed connects.
+
+### Optional first hop
+
+    {"id":28,"op":"wifi.path","ssid_hex":"4c6162","samples":2,"channel":6}
+
+Use the same target, sample count and timing budget as `wifi.check`.
+An optional integer `channel` from 1 through 14 narrows the scan to
+visible open matches on that channel. The strongest eligible match wins.
+There is no fallback to another channel. Only use locally permitted channels.
+An association still present at the ten-second deadline without IPv4
+readiness returns `address_timeout`. Other join timeouts return `join_timeout`.
+
+Before each TCP pair the board attempts one IPv4 ICMP echo to its assigned
+on-link gateway with TTL 1 and a 400 ms reply window. No command can set
+the destination. Each sample adds two fields. `gateway_ms` is an integer
+round trip in milliseconds including zero, -1 for no matching reply, or
+null when the measurement was unavailable. `gateway_lead_ms` is the
+nonnegative time from the start of the gateway check to `t_ms`, which
+still marks the TCP pair. Subtract the lead modulo 2^32 for the check
+start. The board checks cancellation while waiting and releases the socket
+before TCP. No gateway or station address appears in the result.
+A silent gateway may filter ICMP. Compare replies with working rounds on
+the same link before interpreting missed replies.
 
 See the [Wi-Fi compatibility decision](../changes/wifi-check.md) before adding automatic surveys.

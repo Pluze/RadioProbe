@@ -3,7 +3,7 @@
 #include <atomic>
 #include "LinkTarget.h"
 
-enum Operation { WifiSurvey, WifiList, WifiCheck, FixedCsi, BleSurvey, BleDetails, BleRaw, BleExt, Csi, Gatt, Energy, Watch, Wpan, BleTrend, Activity, SensorStart, SensorStop, SensorBurst, StreamIQ, IQ };
+enum Operation { WifiSurvey, WifiList, WifiCheck, WifiPath, FixedCsi, BleSurvey, BleDetails, BleRaw, BleExt, Csi, Gatt, Energy, Watch, Wpan, BleTrend, Activity, SensorStart, SensorStop, SensorBurst, StreamIQ, IQ };
 struct Job { int id; Operation operation; char tag[13]; bool fixture; unsigned mhz, rate, count, duration; LinkTarget target; };
 extern QueueHandle_t jobs;
 extern SemaphoreHandle_t output;
@@ -26,6 +26,7 @@ const char *csiSurvey(int id);
 bool resolvePeer(const char *tag, uint8_t *addr, uint8_t &type);
 const char *gattRead(const Job &job);
 void installGapHandler();
+int gatewayEcho(int id);
 const char *checkLink(const Job &job);
 
 const char *iqStream(const Job &job);

@@ -21,6 +21,21 @@ class ContractTests(unittest.TestCase):
                 "wifi.check", ssid_hex="\u7f51".encode().hex(), samples=10)
 
 
+    def test_path_options(self):
+        from radioprobe.cli import main
+        args = ["radioprobe", "--port", "test", "--open-ssid", "Lab", "--probe-channel", "6"]
+        with patch("radioprobe.cli.Device") as device, patch("sys.stderr"):
+            with patch("sys.argv", args + ["wifi.check"]), self.assertRaises(SystemExit):
+                main()
+            device.assert_not_called()
+            with patch("sys.argv", args + ["wifi.path"]):
+                self.assertEqual(main(), 0)
+            board = device.return_value.__enter__.return_value
+            board.run.assert_called_once_with("wifi.path", ssid_hex="4c6162", samples=10, channel=6)
+            with patch("sys.argv", args + ["--gateway", "wifi.compare"]), patch("radioprobe.cli.compare") as pair:
+                self.assertEqual(main(), 0)
+                pair.assert_called_once_with(board, "4c6162", 10, gateway=True, channel=6)
+
     def test_partial_frame_boot_noise_and_wifi_units(self):
         frames = [b"boot\n", b'{"id":1,"type":"acc', b'epted"}\n',
                   b'{"id":1,"type":"sample","seq":0,"channel":6,"rssi_dbm":-42,"t_ms":250}\n',

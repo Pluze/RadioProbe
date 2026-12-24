@@ -22,3 +22,10 @@ the original check capability. It uses board round starts because USB
 arrival is delayed by failed connection attempts. Python stops waiting
 after 20 seconds without the first sample or eight seconds between
 samples, within the existing overall deadline.
+
+A first-hop measurement uses the separate `wifi.path` capability. A host
+must explicitly opt in. Legacy comparisons remain TCP-only. The probe
+can narrow an open network by channel without recording an access point
+address. ICMP outcomes never change the TCP classification. Shared
+failure counts remain available even if missing coverage or a persistently
+unreachable probe prevents establishing a recovered run.

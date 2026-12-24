@@ -21,9 +21,9 @@ classdef (Abstract) Session < handle
             switch string(operation)
                 case {"rf.energy","rf.watch"}
                     expected = 32;
-                case "wifi.check"
+                case {"wifi.check","wifi.path"}
                     if ~isfield(params,'samples')
-                        error("radioprobe:Samples","wifi.check requires a sample count")
+                        error("radioprobe:Samples","Active Wi-Fi measurements require a sample count")
                     end
                     validateattributes(params.samples,{'numeric'},{'scalar','integer','>=',1,'<=',240})
                     expected = double(params.samples);
@@ -71,6 +71,18 @@ classdef (Abstract) Session < handle
                     if ~isfield(frame,'seq') || ~isnumeric(frame.seq) || ...
                             ~isequal(frame.seq,count-1) || count > expected
                         error("radioprobe:Order","Invalid sample sequence")
+                    end
+                    if strcmp(operation,'wifi.path')
+                        if ~isfield(frame,'gateway_ms') || ~isfield(frame,'gateway_lead_ms')
+                            error("radioprobe:Gateway","Missing gateway measurement")
+                        end
+                        ms = frame.gateway_ms;
+                        lead = frame.gateway_lead_ms;
+                        if ~isnumeric(lead) || ~isscalar(lead) || ~isfinite(lead) || lead < 0 || ...
+                                fix(lead) ~= lead || ~isnumeric(ms) || (~isempty(ms) && ...
+                                (~isscalar(ms) || ~isfinite(ms) || ms < -1 || ms > lead || fix(ms) ~= ms))
+                            error("radioprobe:Gateway","Invalid gateway measurement")
+                        end
                     end
                     if strcmp(operation,'wifi.list')
                         raw = frame.ssid_hex;

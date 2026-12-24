@@ -51,6 +51,19 @@ assert(named{2}.open && strcmp(named{2}.ssid,sprintf('Lab\n"')))
 expectFailure(board,"wifi.sense","radioprobe:Incomplete")
 info = board.run("system.info");
 assert(info{1}.protocol == 1)
+params.samples = 3;
+params.channel = 1;
+route = board.run("wifi.path",[],params);
+assert(route{2}.gateway_ms == 0 && route{3}.gateway_ms == -1 && isempty(route{4}.gateway_ms))
+assert(route{3}.t_ms - route{3}.gateway_lead_ms == 12000)
+try
+    board.run("wifi.path",[],params);
+    error("radioprobe:UnexpectedSuccess","Accepted missing path samples")
+catch err
+    assert(strcmp(err.identifier,'radioprobe:Incomplete'),err.message)
+end
+info = board.run("system.info");
+assert(info{1}.protocol == 1)
 synthetic = [{struct('type','accepted')},repmat(energy(2),1,32),{struct('status','complete')}];
 for i = 1:32
     synthetic{i+1}.seq = i-1;

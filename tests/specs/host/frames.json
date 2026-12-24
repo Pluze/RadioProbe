@@ -166,5 +166,13 @@
   {"id":26,"type":"accepted"},
   {"id":26,"type":"sample","seq":0,"channel":6,"phy":1,"bytes":128,"t_ms":7100,"span_ms":201,"frames":0,"rejected":2,"sample_ms":null,"rms":null,"rssi_dbm":null},
   {"id":26,"type":"done","status":"complete"},
-  {"id":27,"type":"result","protocol":1}
+  {"id":27,"type":"result","protocol":1},
+  {"id":28,"type":"accepted"},
+  {"id":28,"type":"sample","seq":0,"channel":1,"rssi_dbm":-48,"t_ms":9004,"gateway_ms":0,"gateway_lead_ms":4,"tcp1_ms":10,"tcp2_ms":12,"tcp2_offset_ms":10,"span_ms":22},
+  {"id":28,"type":"sample","seq":1,"channel":1,"rssi_dbm":-49,"t_ms":12402,"gateway_ms":-1,"gateway_lead_ms":402,"tcp1_ms":11,"tcp2_ms":9,"tcp2_offset_ms":11,"span_ms":20},
+  {"id":28,"type":"sample","seq":2,"channel":1,"rssi_dbm":-47,"t_ms":15000,"gateway_ms":null,"gateway_lead_ms":0,"tcp1_ms":-1,"tcp2_ms":-1,"tcp2_offset_ms":1201,"span_ms":2402},
+  {"id":28,"type":"done","status":"complete"},
+  {"id":29,"type":"accepted"},
+  {"id":29,"type":"done","status":"complete"},
+  {"id":30,"type":"result","protocol":1}
 ]

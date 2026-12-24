@@ -10,6 +10,8 @@
 <p>The board listens without joining. Names stay in this tab and are excluded from exported results.</p>
 <div class="row"><label>Network <select id="ap" disabled><option value="">Scan to choose a network</option></select></label>
 <label>Rounds <input type="number" id="samples" min="1" max="240" step="1" value="10"></label></div>
+<div class="row"><label><input type="checkbox" id="gateway"> Ping the probe’s gateway once per round</label>
+<label>Probe channel <select id="channel" disabled><option value="">Strongest match</option></select></label></div>
 <div class="row"><button class="primary" id="start" disabled>Join and compare</button>
 <button id="stop" disabled>Stop</button></div>
 <p>Choose an authorized open network. The probe uses the strongest open match by name. The computer keeps its existing route. Both contact 1.1.1.1 and 8.8.8.8 on TCP port 443. Allow about three seconds per round.</p>
@@ -22,6 +24,6 @@ Movement can come from objects. Fans can imitate breathing. Never use this for h
 <div id="notice" role="alert"></div></section>
 <section><div class="row"><h2>Results</h2><button disabled id="save">Save JSON</button></div>
 <p id="summary">No comparison yet.</p>
-<small id="legend">Times are in milliseconds. A dash means the connection failed. Unpaired rounds have no host reading within 900 ms. A TCP connection alone cannot confirm web access.</small>
+<small id="legend">Times are in milliseconds. A dash means the connection failed. Unpaired rounds have no host reading within 900 ms. A TCP connection alone cannot confirm web access. Gateways may ignore ping even when TCP works.</small>
 <div id="rows"></div></section>
 </main></body></html>

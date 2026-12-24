@@ -6,6 +6,7 @@
 struct LinkTarget {
   char ssid[33];
   int samples;
+  int channel;
 
   bool parse(const char *hex, int count) {
     if (!hex || count < 1 || count > 240) return false;
