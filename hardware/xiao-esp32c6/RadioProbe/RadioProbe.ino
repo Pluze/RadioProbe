@@ -8,6 +8,7 @@ QueueHandle_t jobs;
 SemaphoreHandle_t output;
 std::atomic<int> active{0}, cancelled{0}, ringJob{0}, freezeJob{0};
 static uint32_t boot;
+std::atomic<uint32_t> pathHeartbeat{0};
 #include <driver/temperature_sensor.h>
 static temperature_sensor_handle_t dieSensor;
 
@@ -41,7 +42,10 @@ static void dispatch(char *line) {
   int id = cJSON_IsNumber(idNode) ? idNode->valueint : 0;
   if (id <= 0 || idNode->valuedouble != id || !cmd || strstr(line, "\\u0000")) emit(0, "error", "\"code\":\"invalid_request\"");
   else if (!strcmp(cmd, "system.info")) {
-    char fields[680], die[16] = "null";
+    auto pulse = cJSON_GetObjectItemCaseSensitive(root,"job_id");
+    if (cJSON_IsNumber(pulse) && pulse->valueint>0 && pulse->valuedouble==active.load())
+      pathHeartbeat.store(millis());
+    char fields[780], die[16] = "null";
     float celsius;
     if (dieSensor && temperature_sensor_get_celsius(dieSensor,&celsius) == ESP_OK && isfinite(celsius))
       snprintf(die,sizeof(die),"%.1f",celsius);
@@ -50,7 +54,7 @@ static void dispatch(char *line) {
     for (size_t i = 0; i < 32; ++i) {
       snprintf(digest + 2 * i, 3, "%02x", (unsigned)description->app_elf_sha256[i]);
     }
-    snprintf(fields, sizeof(fields), "\"protocol\":1,\"path_arp_hz\":1,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"largest_block_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"wifi.path\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"wifi.sense\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]",
+    snprintf(fields, sizeof(fields), "\"protocol\":1,\"path_arp_hz\":1,\"path_max_samples\":86400,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"largest_block_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"wifi.path\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"wifi.sense\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]",
       digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(),
       (unsigned long)ESP.getMinFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(),
       (unsigned long)millis(), die, (int)esp_reset_reason());
@@ -123,7 +127,7 @@ static void dispatch(char *line) {
             channel->valuedouble == channel->valueint && channel->valueint >= 1 && channel->valueint <= 14)
           job.target.channel = channel->valueint;
         if ((fast && !job.fast) || (channel && !job.target.channel) || !cJSON_IsNumber(samples) ||
-            samples->valuedouble != samples->valueint || !job.target.parse(ssid, samples->valueint)) {
+            samples->valuedouble != samples->valueint || !job.target.parse(ssid, samples->valueint, job.fast)) {
           emit(id, "error", "\"code\":\"invalid_target\"");
           cJSON_Delete(root);
           return;

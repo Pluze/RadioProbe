@@ -254,3 +254,22 @@ class ArpContract(unittest.TestCase):
         self.assertIsNone(rows[1]["host_ms"])
         self.assertEqual(rows[1]["host_raw_ms"],[12,12])
         self.assertEqual(rows[2]["host_ms"],[12,12])
+
+    def test_extended_path_heartbeat_and_limits(self):
+        board = Device.__new__(Device)
+        sent = []
+        def send(op, **kw):
+            sent.append((op, kw))
+            return len(sent)
+        board.send = send
+        frames = iter([dict(id=1, type="accepted")] + [
+            dict(id=1, type="sample", seq=i, gateway_ms=2, gateway_lead_ms=3)
+            for i in range(241)] + [dict(id=1, type="done", status="complete")])
+        board.receive = lambda timeout: next(frames)
+        for op, params in [("wifi.check", {}), ("wifi.path", {})]:
+            with self.assertRaises(ValueError):
+                list(board.run(op, samples=241, **params))
+        with self.assertRaises(ValueError):
+            list(board.run("wifi.path", samples=86401, arp_1hz=True))
+        self.assertEqual(len(list(board.run("wifi.path", samples=241, arp_1hz=True))), 243)
+        self.assertEqual(sent[1:], [("system.info", {"job_id":1})]*25)
