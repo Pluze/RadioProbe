@@ -1,12 +1,13 @@
 #pragma once
 #include <Arduino.h>
 #include <atomic>
+#include "LinkTarget.h"
 
-enum Operation { WifiSurvey, BleSurvey, BleDetails, BleRaw, BleExt, Csi, Gatt, Energy, Watch, Wpan, BleTrend, Activity, SensorStart, SensorStop };
-struct Job { int id; Operation operation; char tag[13]; bool fixture; };
+enum Operation { WifiSurvey, WifiCheck, BleSurvey, BleDetails, BleRaw, BleExt, Csi, Gatt, Energy, Watch, Wpan, BleTrend, Activity, SensorStart, SensorStop, SensorBurst, StreamIQ, IQ };
+struct Job { int id; Operation operation; char tag[13]; bool fixture; unsigned mhz, rate, count, duration; LinkTarget target; };
 extern QueueHandle_t jobs;
 extern SemaphoreHandle_t output;
-extern std::atomic<int> active, cancelled;
+extern std::atomic<int> active, cancelled, ringJob, freezeJob;
 void writeFrame(int id, const char *type, const char *fields);
 void emit(int id, const char *type, const char *fields);
 void worker(void *);
@@ -24,3 +25,7 @@ const char *csiSurvey(int id);
 bool resolvePeer(const char *tag, uint8_t *addr, uint8_t &type);
 const char *gattRead(const Job &job);
 void installGapHandler();
+const char *checkLink(const Job &job);
+
+const char *iqStream(const Job &job);
+const char *iqBurst(const Job &job);

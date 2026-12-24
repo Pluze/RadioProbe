@@ -128,3 +128,32 @@ to finish the present job. Ctrl+C in the terminal stops the server after
 the current job. A firmware update is not needed to restart the server.
 The dashboard is local to the computer. Anybody with local access could
 read captures, which include temporary BLE tags. Keep recordings private.
+
+## Independent Wi-Fi check
+
+Use an authorized open 2.4 GHz network. The board joins independently
+of the host and its VPN. Check the name with the operator first. Open
+access points do not authenticate their identity. The name can appear
+in shell history and USB requests. Keep real captures private.
+
+    .venv/bin/radioprobe --port PORT --open-ssid Lab --samples 120 system.info wifi.check
+
+Replace Lab with the exact SSID. The default is ten rounds. A 120-round
+run covers about six minutes. Compare host and board measurements taken
+at the same time. Timestamp arriving frames on the host when comparing
+against wall-clock logs, since board uptime starts at boot.
+
+For MATLAB, open the port with one client at a time.
+
+    board = radioprobe.Device("PORT");
+    info = board.run("system.info");
+    assert(any(strcmp(info{1}.capabilities,'wifi.check')))
+    bytes = unicode2native('Lab','UTF-8');
+    target = struct('ssid_hex',lower(reshape(dec2hex(bytes,2).',1,[])),'samples',120);
+    frames = board.run("wifi.check",@disp,target);
+    clear board
+
+The [protocol](../reference/serial-protocol.md#independent-wi-fi-check)
+defines the two fixed addresses, units and errors. A successful handshake
+does not prove DNS, TLS or captive portal access. Simultaneous failures on
+independent paths warrant checking shared upstream infrastructure.

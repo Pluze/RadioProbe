@@ -1,0 +1,17 @@
+# Optional active Wi-Fi measurements
+
+<!-- page-id: wifi-check | type: change | audience: developer | summary: Keep association explicit and preserve passive surveys. -->
+
+`wifi.scan` remains passive and never joins a network. The separate
+[Wi-Fi check](../reference/serial-protocol.md#independent-wi-fi-check)
+requires an explicit target and discloses the station address to that
+network. Automatic surveys must not schedule it. No new dependency or
+persistent Wi-Fi profile is required.
+
+USB protocol 1 clients discover `wifi.check` through `system.info`.
+Older firmware lacks this capability. Older clients have a 15-second
+deadline, so update the host before requesting longer measurements.
+Both native clients now derive the deadline and required sample count
+from this request alone. A failed TCP connection occupies its original
+sample slot so consumers can distinguish reachability loss from a
+truncated recording.

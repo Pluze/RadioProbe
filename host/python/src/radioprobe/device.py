@@ -8,7 +8,7 @@ import serial
 # Fixed-size jobs must not succeed if the last sample disappears.
 _SAMPLE_COUNTS = {
     "rf.energy": 32, "rf.watch": 32, "wifi.csi": 12, "wifi.activity": 22,
-    "wpan.frames": 16, "ble.observe": 1, "gatt.read": 1, "sensor.start": 0, "sensor.stop": 0,
+    "wpan.frames": 16, "ble.observe": 1, "gatt.read": 1, "sensor.start": 0, "sensor.stop": 0, "sensor.burst": 0,
 }
 
 
@@ -54,15 +54,33 @@ class Device:
                     return frame
         raise TimeoutError("RadioProbe response timeout")
 
-    def run(self, op, **params):
+    def run(self, op, *, freeze_event=None, **params):
         """Yield one bounded operation's frames. Use send/receive for multiplexing."""
+        expected = _SAMPLE_COUNTS.get(op)
+        budget = 15
+        if op == "wifi.check":
+            expected = params.get("samples")
+            if type(expected) is not int or not 1 <= expected <= 240:
+                raise ValueError("wifi.check needs 1 to 240 samples")
+            budget = 20 + 4 * expected
         request_id = self.send(op, **params)
-        control = op in ("system.info", "job.cancel")
+        control = op in ("system.info", "job.cancel", "sdr.freeze")
         accepted = False
         count = 0
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + budget
         while True:
-            frame = self.receive(deadline - time.monotonic())
+            polling = op=="sdr.ring" and accepted and count==0 and freeze_event is not None
+            if polling and freeze_event.is_set():
+                self.send("sdr.freeze",job_id=request_id)
+                freeze_event = None
+                polling = False
+            wait = deadline-time.monotonic()
+            try:
+                frame = self.receive(min(wait,.25) if polling else wait)
+            except TimeoutError:
+                if polling and time.monotonic()<deadline:
+                    continue
+                raise
             if type(frame["id"]) is not int or frame["id"] != request_id:
                 continue
             if frame["type"] == "error" or frame.get("status") == "error":
@@ -81,13 +99,35 @@ class Device:
                 if type(frame.get("seq")) is not int or frame["seq"] != count:
                     raise RuntimeError("Invalid sample sequence")
                 count += 1
-                if count > _SAMPLE_COUNTS.get(op, count):
+                if expected is not None and count > expected:
                     raise RuntimeError("Excess samples")
             elif kind == "done" and accepted:
-                if count != _SAMPLE_COUNTS.get(op, count):
+                if expected is not None and count != expected:
                     raise RuntimeError("Incomplete sample count")
             else:
                 raise RuntimeError("Invalid radio reply order")
             yield frame
             if frame["type"] in ("result", "done"):
                 return
+
+    def timed_sensor(self, stop):
+        """Board timer owns the maximum exposure even if USB goes away."""
+        request = self.send("sensor.burst")
+        cancel = None
+        accepted = False
+        deadline = time.monotonic()+15
+        while time.monotonic()<deadline:
+            if stop.is_set() and cancel is None:
+                cancel = self.send("job.cancel",job_id=request)
+            try:
+                frame = self.receive(.25)
+            except TimeoutError:
+                continue
+            if frame["id"]==request:
+                if frame["type"]=="accepted" and not accepted:
+                    accepted = True
+                elif accepted and frame["type"]=="done" and frame.get("status") in ("complete","cancelled"):
+                    return frame["status"]
+                else:
+                    raise RuntimeError("Sensor job did not confirm shutdown. Check sensor.stop")
+        raise TimeoutError("No terminal response from sensor")

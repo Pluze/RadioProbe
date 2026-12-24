@@ -44,6 +44,13 @@ class ParityTests(unittest.TestCase):
             self.assertEqual(list(board.run("wifi.scan"))[-1]["status"], "complete")
             self.assertEqual(list(board.run("system.info"))[0]["protocol"], 1)
 
+            params = dict(ssid_hex="4c6162", samples=1)
+            link = list(board.run("wifi.check", **params))[1]
+            self.assertEqual((link["tcp1_ms"], link["tcp2_ms"]), (-1, 25))
+            with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                list(board.run("wifi.check", **params))
+            self.assertEqual(list(board.run("system.info"))[0]["protocol"], 1)
+
     def test_energy_change(self):
         from radioprobe.monitor import compare, fingerprint
         rows = [dict(type="sample", seq=i, t_ms=i*90, first_channel=11, dwell_us=2048,

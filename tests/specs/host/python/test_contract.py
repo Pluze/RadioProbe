@@ -7,6 +7,20 @@ from radioprobe import Device
 
 
 class ContractTests(unittest.TestCase):
+    def test_open_network_requires_explicit_name(self):
+        from radioprobe.cli import main
+        with patch("radioprobe.cli.Device") as device, patch("sys.stderr"):
+            for args in ([], ["--open-ssid", "\u7f51"*11], ["--open-ssid", "Lab", "--samples", "241"]):
+                with patch("sys.argv", ["radioprobe", "--port", "test", "wifi.check", *args]):
+                    with self.assertRaises(SystemExit):
+                        main()
+            device.assert_not_called()
+            with patch("sys.argv", ["radioprobe", "--port", "test", "--open-ssid", "\u7f51", "wifi.check"]):
+                self.assertEqual(main(), 0)
+            device.return_value.__enter__.return_value.run.assert_called_once_with(
+                "wifi.check", ssid_hex="\u7f51".encode().hex(), samples=10)
+
+
     def test_partial_frame_boot_noise_and_wifi_units(self):
         frames = [b"boot\n", b'{"id":1,"type":"acc', b'epted"}\n',
                   b'{"id":1,"type":"sample","seq":0,"channel":6,"rssi_dbm":-42,"t_ms":250}\n',

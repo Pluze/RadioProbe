@@ -13,14 +13,21 @@ classdef (Abstract) Session < handle
             if nargin < 4
                 params = struct();
             end
-            id = obj.send(operation,params);
+            budget = 15;
             frames = cell(1,16);
             count = 0;
-            control = any(strcmp(operation,{'system.info','job.cancel'}));
+            control = any(strcmp(operation,{'system.info','job.cancel','sdr.freeze'}));
             expected = inf;
             switch string(operation)
                 case {"rf.energy","rf.watch"}
                     expected = 32;
+                case "wifi.check"
+                    if ~isfield(params,'samples')
+                        error("radioprobe:Samples","wifi.check requires a sample count")
+                    end
+                    validateattributes(params.samples,{'numeric'},{'scalar','integer','>=',1,'<=',240})
+                    expected = double(params.samples);
+                    budget = 20 + 4*expected;
                 case "wifi.csi"
                     expected = 12;
                 case "wifi.activity"
@@ -29,12 +36,13 @@ classdef (Abstract) Session < handle
                     expected = 16;
                 case {"ble.observe","gatt.read"}
                     expected = 1;
-                case {"sensor.start","sensor.stop"}
+                case {"sensor.start","sensor.stop","sensor.burst"}
                     expected = 0;
             end
+            id = obj.send(operation,params);
             started = tic;
             while true
-                frame = obj.receive(15-toc(started));
+                frame = obj.receive(budget-toc(started));
                 if ~isequal(frame.id,id) || ~isnumeric(frame.id)
                     continue
                 end

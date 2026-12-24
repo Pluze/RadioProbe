@@ -1,0 +1,307 @@
+"""Receive-only ESP-SDR protocol 6. A record is one contiguous IQ burst."""
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from io import BytesIO
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tarfile
+import time
+import zlib
+
+import numpy as np
+import serial
+
+RATES = {16: 6, 40: 1, 80: 0}
+SIZES = (1024, 2048, 4096, 8192, 16380)
+
+
+def settings(mhz, rate, count, bits):
+    if (any(type(x) is not int for x in (mhz, rate, count, bits)) or
+            not 2400 <= mhz <= 2483 or rate not in RATES or count not in SIZES or bits not in (8, 10)):
+        raise ValueError("Invalid receiver settings")
+
+
+def unpack(payload, bits):
+    if bits == 8:
+        pairs = np.frombuffer(payload, dtype=np.int8).reshape(-1, 2).astype(np.float32)
+    elif bits == 10:
+        # Two signed IQ pairs per five-byte little-endian group.
+        octets = np.frombuffer(payload, dtype=np.uint8).reshape(-1, 5).astype(np.uint64)
+        words = np.sum(octets << np.arange(0, 40, 8, dtype=np.uint64), axis=1)
+        fields = (words[:, None] >> np.arange(0, 40, 10, dtype=np.uint64)) & 1023
+        pairs = (fields ^ 512).astype(np.float32).reshape(-1, 2) - 512
+    else:
+        raise ValueError("Unknown IQ encoding")
+    return (pairs[:, 0] - 1j * pairs[:, 1]) / (1 << (bits - 1))
+
+
+@dataclass
+class Burst:
+    mhz: int
+    rate: int
+    bits: int
+    iq: np.ndarray
+    source: str
+    timestamp: str
+    ring: dict | None = None
+
+    def spectrum(self):
+        n = len(self.iq)
+        window = np.hanning(n)
+        x = (self.iq - self.iq.mean()) * window
+        amplitude = np.abs(np.fft.fftshift(np.fft.fft(x))) / window.sum()
+        db = 20 * np.log10(np.maximum(amplitude, 1e-7))
+        peak = int(np.argmax(db))
+        # Peak pooling for display only. Keep full precision IQ for export.
+        bins = np.maximum.reduceat(db, np.arange(0, n, (n + 1023)//1024))
+        return dict(ring=self.ring, mhz=self.mhz, rate=self.rate, bits=self.bits, count=n,
+                    timestamp=self.timestamp, source=self.source,
+                    peak=self.mhz + (peak-n//2)*self.rate/n if db[peak] > -140 else None,
+                    level=round(float(db[peak]), 2), floor=round(float(np.median(db)), 2),
+                    bins=bins.round(2).tolist(),
+                    i=self.iq.real[:192].tolist(), q=self.iq.imag[:192].tolist())
+
+    def archive(self):
+        meta = {"global": {"core:datatype": "cf32_le", "core:version": "1.0.0",
+                           "core:sample_rate": self.rate*1000000,
+                           "core:recorder": f"RadioProbe {self.source} {self.bits}bit"},
+                "captures": [{"core:sample_start": 0, "core:frequency": self.mhz*1000000,
+                              "core:datetime": self.timestamp}], "annotations": []}
+        if self.ring:
+            meta["global"]["core:description"] = "Rolling IQ " + json.dumps(self.ring)
+        result = BytesIO()
+        with tarfile.open(fileobj=result, mode="w") as tar:
+            for ext, data in (("meta", json.dumps(meta).encode()),
+                              ("data", self.iq.astype("<c8").tobytes())):
+                entry = tarfile.TarInfo("burst/burst.sigmf-" + ext)
+                entry.size = len(data)
+                tar.addfile(entry, BytesIO(data))
+        return result.getvalue()
+
+
+def replay(raw):
+    """Read only RadioProbe's own bounded, uncompressed SigMF subset."""
+    if len(raw) > 160000:
+        raise ValueError("Archive too large")
+    with tarfile.open(fileobj=BytesIO(raw), mode="r:") as tar:
+        files = {}
+        for entry in tar:
+            if (not entry.isfile() or entry.name not in ("burst/burst.sigmf-meta", "burst/burst.sigmf-data")
+                    or entry.name in files or not 0 < entry.size <= 16380*8):
+                raise ValueError("Unexpected archive entry")
+            files[entry.name] = tar.extractfile(entry).read()
+    if set(files) != {"burst/burst.sigmf-meta", "burst/burst.sigmf-data"}:
+        raise ValueError("Incomplete SigMF recording")
+    meta = json.loads(files["burst/burst.sigmf-meta"])
+    info = meta["global"]
+    capture, = meta["captures"]
+    label = re.fullmatch(r"RadioProbe (C6SDR|Synthetic|RadioProbe) (8|10)bit", info["core:recorder"])
+    if not label or info["core:datatype"] != "cf32_le" or capture["core:sample_start"] != 0:
+        raise ValueError("Unsupported recording")
+    rate, r = divmod(info["core:sample_rate"], 1000000)
+    mhz, f = divmod(capture["core:frequency"], 1000000)
+    bits = int(label[2])
+    iq = np.frombuffer(files["burst/burst.sigmf-data"], dtype="<c8")
+    settings(mhz, rate, len(iq), bits)
+    if r or f or not np.isfinite(iq).all() or np.max(np.abs(iq)) > 1.42:
+        raise ValueError("Invalid recording")
+    stamp = capture["core:datetime"]
+    datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ")
+    note = info.get("core:description","")
+    ring = None
+    if isinstance(note,str) and note.startswith("Rolling IQ "):
+        ring = ring_stats(json.loads(note[11:]))
+    return Burst(mhz, rate, bits, iq, label[1], stamp, ring)
+
+
+def utc():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+class Receiver:
+    def __init__(self, port):
+        # Native USB reports baud 0. Avoid platform-specific UART speed ioctls.
+        self.stream = serial.Serial(None, 115200, timeout=.15, write_timeout=1,
+                                    exclusive=True if os.name == "posix" else None)
+        self.stream.dtr = self.stream.rts = False
+        self.stream.port = port
+        self.center = None
+
+    def write(self, command):
+        packet = (command+"\n").encode("ascii")
+        if self.stream.write(packet) != len(packet):
+            raise OSError("Short serial write")
+
+    def line(self, command):
+        self.write(command)
+        end = time.monotonic()+3
+        data = bytearray()
+        while time.monotonic()<end and len(data)<512:
+            data.extend(self.stream.read_until(b"\n", 512-len(data)))
+            if data.endswith(b"\n"):
+                if data.startswith(b"ERR"):
+                    raise ValueError("Receiver rejected "+command.split()[0])
+                return data.decode("ascii").strip()
+        raise TimeoutError("Incomplete receiver reply")
+
+    def connect(self):
+        if sys.platform=="darwin" and self.stream.port.startswith(("/dev/cu.usb","/dev/tty.usb")):
+            path = self.stream.port
+            alias = path.replace("/cu.","/tty.") if "/cu." in path else path.replace("/tty.","/cu.")
+            check = subprocess.run(["/usr/sbin/lsof","-t",path,alias],capture_output=True,timeout=3)
+            if check.stdout or check.returncode!=1 or check.stderr:
+                raise ValueError("USB port busy or unavailable. Close other clients first.")
+        self.stream.open()
+        try:
+            time.sleep(.25)
+            self.stream.reset_input_buffer()
+            nonce = ("SYNC "+str(secrets.randbits(48))).encode()
+            self.write(nonce.decode())
+            end = time.monotonic()+3
+            data = bytearray()
+            while time.monotonic()<end and len(data)<65536:
+                data.extend(self.stream.read_until(b"\n", 512))
+                if data.endswith(nonce+b"\n"):
+                    break
+            else:
+                raise TimeoutError("No ESP-SDR SYNC. Check firmware and USB ownership.")
+            match = re.fullmatch(r"C6SDR 6 burst (\d{3,6})", self.line("INFO"))
+            if not match or self.line("TRANSPORT?") != "TRANSPORT USB 0":
+                raise ValueError("Expected C6SDR protocol 6 on native USB")
+            self.maximum = int(match[1])
+            limits = self.line("LIMITS?")
+            if not limits.startswith("LIMITS "):
+                raise ValueError("Missing receiver limits")
+            self.limits = json.loads(limits[7:])
+            self.center = None
+        except BaseException:
+            self.stream.close()
+            raise
+
+    def close(self):
+        if self.stream.is_open:
+            try:
+                self.write("RELEASE")
+            finally:
+                self.stream.close()
+
+    def capture(self, mhz, rate, count, bits):
+        settings(mhz, rate, count, bits)
+        if not self.stream.is_open:
+            self.connect()
+        try:
+            if (count > self.maximum or rate*1000000 not in self.limits["rates"]
+                    or bits not in self.limits["bits"]):
+                raise ValueError("Unsupported capture settings")
+            if mhz != self.center or time.monotonic()-self.last > 4:
+                if self.line(f"FREQ {mhz}") != "OK":
+                    raise ValueError("Tuning rejected")
+                self.center = mhz
+            stamp = utc()
+            header = self.line(f"CAP{2*bits} {count} {RATES[rate]}")
+            match = re.fullmatch(r"DATA (\d+) ([0-9a-fA-F]{8}) (\d+)", header)
+            if not match or int(match[1]) != count:
+                raise ValueError("Capture size mismatch")
+            size = count*bits//4
+            end = time.monotonic()+3
+            data = bytearray()
+            while len(data)<size and time.monotonic()<end:
+                data.extend(self.stream.read(size-len(data)))
+            if len(data)!=size or zlib.crc32(data)!=int(match[2], 16):
+                raise ValueError("Incomplete or corrupt IQ burst")
+            self.last = time.monotonic()
+            return Burst(mhz, rate, bits, unpack(data, bits), "C6SDR", stamp)
+        except BaseException:
+            self.stream.close()
+            raise
+
+
+def ring_stats(row):
+    if not isinstance(row,dict):
+        raise ValueError("Invalid ring metadata")
+    data = {k:row[k] for k in ("ring_us","probes","stalls","cursor")}
+    if (any(type(v) is not int for v in data.values()) or
+            not 0<data["ring_us"]<=10000000 or not 0<=data["cursor"]<16384 or
+            not 0<=data["stalls"]<data["probes"]<=100000 or type(row["frozen"]) is not bool):
+        raise ValueError("Invalid ring telemetry")
+    return dict(**data,frozen=row["frozen"])
+
+
+def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_event=None):
+    """One protocol-1 job, with the caller retaining exclusive USB ownership."""
+    settings(mhz,rate,count,bits)
+    if mhz not in range(2412,2463,5):
+        raise ValueError("Use Wi-Fi channel centers 2412 to 2462 MHz in 5 MHz steps")
+    stamp = utc()
+    data = bytearray()
+    complete = False
+    ring = duration_ms is not None
+    params = dict(mhz=mhz,rate=rate,count=count)
+    stats = None
+    if ring:
+        if type(duration_ms) is not int or not 100<=duration_ms<=8000 or count>8192:
+            raise ValueError("Rolling IQ needs 100-8000 ms and at most 8192 samples")
+        params.update(duration_ms=duration_ms,freeze_event=freeze_event)
+    for row in board.run("sdr.ring" if ring else "sdr.iq",**params):
+        if row["type"]=="done":
+            complete = row["status"]=="complete"
+        if row["type"]!="sample":
+            continue
+        if ring and not data:
+            stats = ring_stats(row)
+        part = bytes.fromhex(row["iq"])
+        if ((row["mhz"],row["rate"],row["count"])!=(mhz,rate,count) or
+                row["offset"]*3!=len(data) or len(part)!=min(288 if ring else 336,count*3-len(data)) or
+                not part or max(part[2::3])>15 or zlib.crc32(part)!=row["crc"]):
+            raise ValueError("Invalid IQ chunk or CRC")
+        data.extend(part)
+    if not complete or len(data)!=count*3:
+        raise ValueError("Incomplete IQ acquisition")
+    octets = np.frombuffer(data,dtype=np.uint8).reshape(-1,3).astype(np.int32)
+    words = octets[:,0] | octets[:,1]<<8 | octets[:,2]<<16
+    def component(shift):
+        signed = (((words>>shift)&1023)^512)-512
+        return (signed>>(10-bits)).astype(np.float32)/(1<<(bits-1))
+    return Burst(mhz,rate,bits,component(0)-1j*component(10),"RadioProbe",stamp,stats)
+
+
+def integrated_stream(board, mhz, duration_ms):
+    """Retain every timed estimator readout, including late or bunched callbacks."""
+    if (type(mhz) is not int or mhz not in range(2412,2463,5) or
+            type(duration_ms) is not int or not 100<=duration_ms<=8000):
+        raise ValueError("Invalid stream settings")
+    goal = 4*duration_ms
+    data = bytearray()
+    complete = False
+    stamp = utc()
+    for row in board.run("sdr.stream",mhz=mhz,duration_ms=duration_ms):
+        if row["type"]=="done":
+            complete = row["status"]=="complete"
+        if row["type"]!="sample":
+            continue
+        packet = bytes.fromhex(row["samples"])
+        if (row["mhz"]!=mhz or row["period_us"]!=250 or row["offset"]*12!=len(data)
+                or not packet or len(packet)!=min(24*12,goal*12-len(data))
+                or row["crc"]!=zlib.crc32(packet)):
+            raise ValueError("Damaged or missing estimator block")
+        data.extend(packet)
+    if len(data)!=goal*12 or not complete:
+        raise ValueError("Incomplete estimator stream")
+    samples = np.frombuffer(data,dtype="<i4").reshape(-1,3)
+    t,i,q = samples.T
+    delta = np.diff(t.astype(np.int64),prepend=0)
+    if np.any(delta<0) or t[-1]<=0 or t[-1]>(duration_ms+2000)*1000:
+        raise ValueError("Invalid estimator timestamps")
+    if np.ptp(i)==0 and np.ptp(q)==0:
+        raise ValueError("Estimator returned constant values")
+    # Preserve the native signed sums. The timebase is the firmware clock,
+    # not the PC arrival time and not an assertion of a uniform sample grid.
+    return dict(mhz=mhz,stamp=stamp,elapsed=int(t[-1]),count=goal,
+                rate=round(1e6*goal/t[-1],2),minimum=int(delta.min()),maximum=int(delta.max()),
+                jitter99=round(float(np.percentile(abs(delta-250),99)),1),
+                irregular=int(np.sum(abs(delta-250)>25)),saturated=int(np.sum(delta>=410)),
+                rows=samples.tolist())

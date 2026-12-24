@@ -1,0 +1,58 @@
+:root{color-scheme:dark;--teal:#63ebcd;--amber:#ffbd73;--muted:#a0b5c5;--line:#273d50}
+*{box-sizing:border-box}body{background:#08131e;color:#e3f1f9;font:14px/1.45 system-ui;margin:0}
+main{width:min(1240px,94%);margin:20px auto}header,.row,form,.status,.axis,.stats{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+h1,h2{font-size:22px;margin:0 auto 0 0}h2{font-size:16px}h1 span,small,footer,label,.axis,.status,.stats{color:var(--muted)}
+#mode,.legend,#state{color:var(--teal)}#mode.demo,#state.error,em{color:var(--amber)}
+small{font:11px monospace;margin-left:10px}form{margin-top:22px;align-items:end}
+form label{flex:1;min-width:106px;font-size:12px}
+input,select,button{background:#152738;border:1px solid #344a5e;border-radius:7px;padding:9px 13px;color:inherit;font:inherit}
+form input,select{display:block;width:100%;font:15px monospace;color:white;margin-top:6px;height:41px}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button:hover{border-color:var(--teal)}#run{background:var(--teal);color:#052722;min-width:110px;font-weight:700}
+section,.stats{background:#0f1f2d;border:1px solid var(--line);margin:12px 0;border-radius:12px;padding:14px 18px}
+.stats div{flex:1;min-width:116px}.status,.axis{justify-content:space-between;font:12px monospace;margin:14px 0}
+strong{display:block;color:#edf7ff;font:23px monospace;margin-top:4px}canvas{width:100%;display:block;background:#08131e;margin-top:10px}
+.row button{font-size:12px;padding:6px 10px}.key{font:12px monospace}.key i{display:inline-block;width:110px;height:9px;background:linear-gradient(90deg,#08131e,#2354a0,#36dfc8,#ffcf62,#fff)}
+em{margin-left:14px}footer{font-size:12px}
+@media(max-width:650px){#fft{height:174px}#water{height:150px}#wave{height:96px}.stats{font-size:12px}strong{font-size:18px}section{padding:10px}.row{gap:8px}small{display:block;margin:3px 0}.axis{font-size:10px}.status{gap:4px}form label{min-width:40%}}
+[hidden]{display:none!important}
+nav a{color:var(--teal);margin-right:12px;text-decoration:none}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0 12px}
+.tabs .chosen{border-color:var(--teal);color:var(--teal);background:#103233}
+#check{margin-left:auto}
+#board,#sent{font:13px monospace;color:var(--muted)}
+#synth .row label{flex:1;min-width:128px}
+#synth input{width:100%;display:block;margin-top:6px;height:41px;font:15px monospace}
+#synth p,#transmit p{color:var(--muted)}
+.link{display:flex;align-items:center;gap:22px}
+.link small{margin:0}
+#cloud{width:140px;height:140px}
+#decoded{overflow-wrap:anywhere;margin-top:6px}
+#transmit{padding:24px}
+#transmit .row{margin:20px 0}
+#send{background:#573a23;color:#ffcf89}
+@media(max-width:650px){#check{margin:0}.tabs button{font-size:12px;flex:1;min-width:44%}#cloud{width:105px;height:105px}}
+#ringPanel .row label{display:flex;gap:10px;align-items:center;white-space:nowrap}
+#ringPanel select{margin:0;width:auto}
+#ringPanel p{font-size:13px;color:var(--muted);margin-bottom:4px}
+#ringInfo{color:var(--teal);font:13px/1.6 monospace}
+#freeze:not(:disabled){background:var(--amber);color:#08131e}
+#ringPanel hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+#streamInfo{color:var(--teal);font:13px/1.6 monospace}
+#dsp p{font-size:13px;color:var(--muted)}
+#tools .row{align-items:end;margin:14px 0}
+#tools label{flex:1;min-width:132px;font-size:12px}
+#tools input{width:100%;display:block;margin-top:6px;height:41px;font:15px monospace}
+#tools button{height:41px}
+#tools output{display:block;color:var(--teal);font:13px/1.55 monospace;overflow-wrap:anywhere}
+#tools output.error{color:var(--amber)}
+#scatter{width:150px}
+#demod{min-width:0;flex:1;height:150px}
+#analyze{background:var(--teal);color:#08131e;font-weight:600}
+@media(max-width:650px){#scatter{width:90px}#demod{height:105px}#tools .link{gap:8px}#channel{height:110px}}
+#sweepBox{border-top:1px solid var(--line);margin-top:16px}
+#bars div{display:grid;grid-template-columns:72px 1fr 87px;align-items:center;gap:10px;font:12px/1.8 monospace}
+#bars meter{width:100%;accent-color:var(--teal)}
+
+#structure,#slowBox{border-top:1px solid var(--line);margin-top:16px}
+#cpInfo,#slowInfo{overflow-wrap:anywhere}
+@media(max-width:650px){#cpTrace,#slowTrace{height:104px}}

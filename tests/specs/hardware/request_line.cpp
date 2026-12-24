@@ -1,9 +1,22 @@
 #include "RequestLine.h"
+#include "LinkTarget.h"
 #include "Advertisements.h"
 #include <cassert>
 #include <cstring>
 
 int main() {
+  LinkTarget target{};
+  assert(!target.parse(nullptr, 1) && !target.parse("", 1));
+  assert(!target.parse("00", 1) && !target.parse("6z", 1) && !target.parse("6", 1));
+  assert(!target.parse("61", 0) && !target.parse("61", 241));
+  assert(target.parse("4c6162", 1) && !strcmp(target.ssid, "Lab"));
+  char limit[67];
+  memset(limit, '6', 66);
+  limit[66] = 0;
+  assert(!target.parse(limit, 1));
+  limit[64] = 0;
+  assert(target.parse(limit, 240) && strlen(target.ssid) == 32 && target.samples == 240);
+
   Observations<2> capture{};
   uint8_t addr[6] = {}, packet[62] = {1, 2, 3};
   capture.add(addr, 0, packet, 2, 1, -72, 10);

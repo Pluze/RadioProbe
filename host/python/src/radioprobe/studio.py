@@ -1,6 +1,7 @@
 """Loopback-only RadioProbe dashboard."""
 import argparse
-from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from threading import Lock, Thread
+from .sdr_lab import Lab, LabServer
 import json
 import mimetypes
 import sqlite3
@@ -15,7 +16,7 @@ from .bulletins import Bulletins
 ASSETS = Path(__file__).parent
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(Lab):
     def log_message(self, *args):
         pass
 
@@ -37,7 +38,15 @@ class Handler(BaseHTTPRequestHandler):
         studio = self.server.studio
         monitor = studio.monitor
         url = urlsplit(self.path)
+        if self.command=="POST" and url.path in ("/stream","/burst","/burst-stop","/freeze","/capture","/release","/replay","/board"):
+            return Lab.do_POST(self)
         if self.command == "GET":
+            if url.path in ("/mode","/sdr.js","/sdr.css"):
+                return Lab.do_GET(self)
+            if url.path=="/play" or (url.path=="/" and self.server.is_lab):
+                return self.reply((ASSETS/"sdr.html").read_bytes(),mime="text/html")
+            if url.path=="/studio":
+                return self.reply((ASSETS/"studio.html").read_bytes(),mime="text/html")
             if url.path == "/reports":
                 return self.reply(self.server.bulletins.snapshot())
             if url.path == "/presence":
@@ -59,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
                 with studio.lock:
                     status, phase, current = studio.status, studio.phase, studio.current
                 rows, offset, more = studio.read(name, int(query.get("offset",[0])[0]))
-                return self.reply(dict(status=status, monitoring=monitor.active, phase=phase, current=current, files=studio.files(),
+                return self.reply(dict(status=status, radio=studio.radio, monitoring=monitor.active, phase=phase, current=current, files=studio.files(),
                                        rows=rows, offset=offset, more=more))
         elif self.headers.get("Content-Type") == "application/json" and self.headers.get("Origin"):
             size = int(self.headers.get("Content-Length",0))
@@ -103,22 +112,34 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",required=True)
     parser.add_argument("--listen",type=int,default=8765)
+    parser.add_argument("--lab-listen",type=int,help="Optional second port opening directly on the playground")
     args = parser.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1",args.listen),Handler) as http:
+    with LabServer(("127.0.0.1",args.listen),Handler) as http:
+        http.guard, http.receiver, http.is_lab = Lock(), None, False
         http.studio = Studio(args.port,"artifacts/studio")
         http.bulletins = Bulletins(http.studio.monitor.history)
+        alias = None
+        if args.lab_listen:
+            alias = LabServer(("127.0.0.1",args.lab_listen),Handler)
+            alias.studio,alias.bulletins = http.studio,http.bulletins
+            alias.guard,alias.receiver,alias.is_lab = http.guard,None,True
+            Thread(target=alias.serve_forever,daemon=True).start()
         http.bulletins.worker.start()
         print(f"http://127.0.0.1:{http.server_port}",flush=True)
         try:
             http.serve_forever()
         except KeyboardInterrupt:
+            http.studio.cancel_radio.set()
+            if alias:
+                alias.shutdown()
+                alias.server_close()
             http.bulletins.stop.set()
             http.studio.monitor.stop.set()
             http.bulletins.worker.join(timeout=10)
             if http.studio.monitor.worker:
                 http.studio.monitor.worker.join()
             http.studio.stop.set()
-            while http.studio.status == "running":
+            while http.studio.status == "running" or http.studio.radio:
                 time.sleep(.1)
 
 
