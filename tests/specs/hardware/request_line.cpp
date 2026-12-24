@@ -1,4 +1,4 @@
-#include "src/network/ArpReply.h"
+#include "src/network/LinkEvidence.h"
 #include "src/core/RequestLine.h"
 #include "src/sensing/CsiBins.h"
 #include "src/network/LinkTarget.h"
@@ -23,6 +23,28 @@ int main() {
     assert(!peer.matches(pkt,62));
     pkt[j]^=1;
   }
+  LinkEvidence ev;
+  uint8_t vm[]={0,0,0x5e,0,1,7};
+  memcpy(pkt+42,vm,6);
+  ev.matched(pkt); ev.matched(pkt);
+  assert(ev.virtualKind==1 && ev.changes==0);
+  pkt[42]=2;
+  ev.matched(pkt);
+  assert(ev.virtualKind==0 && ev.changes==1);
+  memset(pkt+4,255,6);
+  memcpy(pkt+58,&peer.gateway,4);
+  ev.group(peer,pkt,62);
+  assert(ev.counts.arp==1 && ev.counts.announcements==1);
+  uint8_t bp[64]={8,2,0,0,1,128,194,0,0,0,4};
+  bp[24]=bp[25]=66; bp[26]=3; bp[31]=1;
+  for (size_t n=0;n<62;n++) ev.group(peer,bp,n);
+  assert(!ev.counts.bpdu);
+  ev.group(peer,bp,62);
+  bp[32]=1; bp[31]=0;
+  ev.group(peer,bp,62);
+  bp[10]=7;
+  ev.group(peer,bp,62);
+  assert(ev.counts.bpdu==2 && ev.counts.topology==1 && ev.counts.rootChanges==1);
   int8_t raw[2048] = {127, 127, 127, 127, 3, -4};
   uint32_t bins[32];
   assert(!binPower(raw, 66, bins) && !binPower(raw, 69, bins));
