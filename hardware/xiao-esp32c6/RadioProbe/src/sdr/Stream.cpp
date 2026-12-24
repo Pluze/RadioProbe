@@ -1,6 +1,6 @@
 // ESP32-C6 IQ estimator (register descriptions in esp-sdr-zephyr, C6 front end).
 // A separate low-rate path. Measure every integration interval, including overruns.
-#include "RadioJobs.h"
+#include "../core/RadioJobs.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_timer.h>

@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include <atomic>
 extern std::atomic<uint32_t> pathHeartbeat;
-#include "LinkTarget.h"
+#include "../network/LinkTarget.h"
 
 enum Operation { WifiSurvey, WifiList, WifiCheck, WifiPath, FixedCsi, BleSurvey, BleDetails, BleRaw, BleExt, Csi, Gatt, Energy, Watch, Wpan, BleTrend, Activity, SensorStart, SensorStop, SensorBurst, StreamIQ, IQ };
 struct Job { int id; Operation operation; char tag[13]; bool fixture; bool fast; unsigned mhz, rate, count, duration; LinkTarget target; };

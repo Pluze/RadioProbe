@@ -14,7 +14,7 @@ FILES = {
 
 
 def prepare(fetch):
-    folder = Path(__file__).resolve().parents[2]/"artifacts/sdr/esp32c6"
+    folder = Path(__file__).resolve().parents[3]/"artifacts/sdr/esp32c6"
     if fetch:
         folder.mkdir(parents=True, exist_ok=True)
     for name,(length,digest) in FILES.items():
