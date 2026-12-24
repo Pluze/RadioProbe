@@ -92,19 +92,47 @@ if nargout == 0
 end
 
     function resizePanel()
-        compact = fig.Position(3) < 790;
+        width = fig.Position(3);
+        height = fig.Position(4);
+        sidebarHeight = 24*numel(ops) + 4*(numel(ops)-1);
+        wideOverhead = 2*12 + 4*10 + 38 + 24 + 30;
+        compact = width < 790 || height < sidebarHeight + wideOverhead;
         status.Layout.Row = 5;
         if compact
-            layout.RowHeight = {34,20,248,'1x',25};
+            % Keep the longer BLE and sensor labels in pairs at medium widths.
+            fourAcross = 0;
+            if width >= 720
+                fourAcross = numel(ops);
+            elseif width >= 520
+                fourAcross = 8;
+            end
+            rows = fourAcross/4 + (numel(ops)-fourAcross)/2;
+            layout.Padding = [12 7 12 7];
+            layout.RowSpacing = 6;
+            available = height - (2*7 + 4*6 + 34 + 20 + 25);
+            % Reserve space for actual rows beneath the table header.
+            if available < 32*rows - 4 + 96
+                tools.RowSpacing = 2;
+                controlsHeight = 26*rows - 2;
+            else
+                tools.RowSpacing = 4;
+                controlsHeight = 32*rows - 4;
+            end
+            viewHeight = max(96,available - controlsHeight);
+            layout.RowHeight = {34,20,controlsHeight,viewHeight,25};
             layout.ColumnWidth = {142,'1x',100,100};
             tools.Layout.Column = [1 4];
-            tools.RowHeight = repmat({'1x'},1,8);
-            tools.ColumnWidth = {'1x','1x'};
+            tools.ColumnWidth = repmat({'1x'},1,4);
+            tools.ColumnSpacing = 6;
             ax.XTick = 2405:10:2480;
             results.Layout.Row = 4;
             results.Layout.Column = [1 4];
             heading.Visible = 'off';
         else
+            layout.Padding = [16 12 16 12];
+            layout.RowSpacing = 10;
+            rows = numel(ops);
+            tools.RowSpacing = 4;
             layout.RowHeight = {38,24,'1x',0,30};
             layout.ColumnWidth = {205,'1x',112,118};
             tools.Layout.Column = 1;
@@ -113,17 +141,20 @@ end
             results.Layout.Column = [2 4];
             heading.Visible = 'on';
         end
+        tools.RowHeight = repmat({'1x'},1,rows);
         for index = 1:numel(buttons)
-            if compact
-                buttons(index).Layout.Row = ceil(index/2);
-                buttons(index).Layout.Column = 1 + mod(index-1,2);
-            else
+            if ~compact
                 buttons(index).Layout.Row = index;
                 buttons(index).Layout.Column = 1;
+            elseif index <= fourAcross
+                buttons(index).Layout.Row = ceil(index/4);
+                buttons(index).Layout.Column = 1 + mod(index-1,4);
+            else
+                buttons(index).Layout.Row = fourAcross/4 + ceil((index-fourAcross)/2);
+                buttons(index).Layout.Column = [1 2] + 2*mod(index-1,2);
             end
         end
         if ~compact
-            tools.RowHeight = repmat({'1x'},1,numel(ops));
             tools.ColumnWidth = {'1x'};
         end
         monitor.Layout.Row = results.Layout.Row;

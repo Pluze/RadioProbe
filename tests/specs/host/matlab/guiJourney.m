@@ -90,6 +90,7 @@ for label = ["802.15.4 frames","BLE trend","Compare RF","Log changes","Scan Wi-F
         case "Observe BLE (2 s)"
             assert(contains(string(view.Data{1,2}),"devices"))
             exportapp(fig,'artifacts/gui-ble.png')
+            assert(view.Position(4) >= 96 && view.Position(2) >= 25)
         case "Scan BLE details (4 s)"
             assert(strcmp(view.ColumnName{3},'RSSI (dBm)'))
             if ~strcmp(view.Data{1,2},'No BLE entries')
