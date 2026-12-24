@@ -5,7 +5,7 @@ import zlib
 
 import numpy as np
 
-from radioprobe.sdr import Receiver, replay, settings, unpack
+from radioprobe.sdr import Burst, Receiver, replay, settings, unpack, utc
 from radioprobe.sdr_lab import demo
 
 
@@ -164,6 +164,53 @@ class PlaygroundTests(TestCase):
             self.assertFalse(studio.radio)
 
 
+class QualityTests(TestCase):
+    def burst(self, samples, bits=10, rate=16):
+        return Burst(2437, rate, bits, np.asarray(samples, dtype="<c8"), "Synthetic", utc())
+
+    def test_known_complex_tone_and_replay(self):
+        for rate in (16, 40, 80):
+            for n in (1024, 4096, 16380):
+                tone = np.resize(np.array([.5, .5j, -.5, -.5j]), n)
+                burst = self.burst(tone+.125, rate=rate)
+                q = burst.spectrum()["quality"]
+                self.assertFalse(q["flat"])
+                self.assertEqual(q["near_full_scale"], 0)
+                self.assertAlmostEqual(q["ac_rms_dbfs"], -6.02, places=2)
+                self.assertAlmostEqual(q["dc_dbfs"], -18.06, places=2)
+                self.assertAlmostEqual(q["crest_db"], 0, places=2)
+                # A bin-centered Hann tone concentrates in three full FFT bins.
+                self.assertAlmostEqual(q["span99_khz"], 3*rate*1000/n, delta=.001)
+                self.assertEqual(replay(burst.archive()).spectrum()["quality"], q)
+
+    def test_constant_and_rail_counts(self):
+        for bits in (8, 10):
+            for level in (0, .125, 1j):
+                report = self.burst(np.full(1024, level), bits).spectrum()
+                q = report["quality"]
+                self.assertEqual(q["flat"], ["I", "Q"])
+                self.assertIsNone(report["peak"])
+                for k in ("ac_rms_dbfs", "crest_db", "span99_khz"):
+                    self.assertIsNone(q[k])
+            scale = 1 << (bits-1)
+            iq = np.zeros(1024, dtype=np.complex64)
+            iq[:4] = [-1, 1-1/scale, 1-2/scale, -1+1/scale]
+            q = self.burst(iq, bits).spectrum()["quality"]
+            self.assertEqual((q["near_full_scale"], q["flat"]), (3, ["Q"]))
+            iq[0] += 1j
+            self.assertEqual(self.burst(iq, bits).spectrum()["quality"]["near_full_scale"], 3)
+
+    def test_individual_component_bounds_and_ring_source(self):
+        for value in (1.01, -1.01j, float("nan")):
+            with self.assertRaises(ValueError):
+                replay(self.burst(np.full(1024, value)).archive())
+        burst = self.burst(np.full(1024, -1+1j))
+        np.testing.assert_equal(replay(burst.archive()).iq, burst.iq)
+        burst.ring = dict(ring_us=120000, probes=2, stalls=0, cursor=1, frozen=True)
+        with self.assertRaises(ValueError):
+            replay(burst.archive())
+
+
 class RollingTests(TestCase):
     def test_freeze_telemetry_and_replay(self):
         from radioprobe.sdr import unified_capture
@@ -179,6 +226,10 @@ class RollingTests(TestCase):
         b = unified_capture(board,2437,40,1024,10,2000)
         self.assertTrue(b.ring["frozen"])
         self.assertEqual(b.ring,replay(b.archive()).ring)
+        rows[0]["offset"] = False
+        with self.assertRaises(ValueError):
+            unified_capture(board,2437,40,1024,10,2000)
+        rows[0]["offset"] = 0
         rows[0]["stalls"]=100
         with self.assertRaises(ValueError):
             unified_capture(board,2437,40,1024,10,2000)
@@ -200,6 +251,8 @@ class RollingTests(TestCase):
         report = integrated_stream(board,2442,100)
         self.assertEqual(report["rate"],4000)
         self.assertEqual(report["irregular"],2)
+        self.assertEqual(report["regular_count"],398)
+        self.assertEqual(report["longest_regular"],385)
         self.assertEqual(report["saturated"],1)
         self.assertEqual(report["rows"][-1],[100000,400,-400])
         rows[2]["crc"]+=1

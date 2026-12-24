@@ -56,7 +56,16 @@ class Connectivity(unittest.TestCase):
         self.assertFalse(runs("ok", failed))
         self.assertFalse(runs(failed, "ok"))
         self.assertFalse(runs("ok", failed, "ok", step=6))
-        for gap in ("probe_failed", "host_failed", "unpaired", "partial"):
+        recovered, = runs("ok", failed, failed, "partial", "ok")
+        self.assertEqual((recovered["rounds"], recovered["partial_edges"]), (2, 1))
+        self.assertEqual(recovered["recovery_utc"], "2026-01-01T00:00:12+00:00")
+        edges, = runs("ok", "partial", failed, "partial", "ok")
+        self.assertEqual((edges["rounds"], edges["partial_edges"]), (1, 2))
+        self.assertFalse(runs("ok", failed, "partial", "partial", "ok"))
+        self.assertFalse(runs("ok", failed, "partial"))
+        self.assertFalse(runs("partial", failed, "ok"))
+        self.assertFalse(runs("ok", failed, "partial", failed, "ok"))
+        for gap in ("probe_failed", "host_failed", "unpaired"):
             self.assertFalse(runs("ok", gap, failed, "ok"))
             self.assertFalse(runs("ok", failed, gap, "ok"))
 

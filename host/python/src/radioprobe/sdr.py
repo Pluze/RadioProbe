@@ -39,6 +39,25 @@ def unpack(payload, bits):
     return (pairs[:, 0] - 1j * pairs[:, 1]) / (1 << (bits - 1))
 
 
+def burst_quality(iq, bits, rate, ac, amplitude):
+    """Describe one capture, before display pooling. Values are uncalibrated."""
+    def db(value):
+        return round(float(20*np.log10(value)), 2) if value > 0 else None
+
+    rms = np.sqrt(np.mean(np.abs(ac)**2))
+    edge = 1 - 1/(1 << (bits-1))
+    near = np.maximum(np.abs(iq.real), np.abs(iq.imag)) >= edge
+    flat = [name for name, part in (("I", iq.real), ("Q", iq.imag)) if np.ptp(part) == 0]
+    cumulative = np.cumsum(amplitude**2)
+    span = None
+    if cumulative[-1] > 0:
+        lo, hi = np.searchsorted(cumulative, np.array([.005, .995])*cumulative[-1])
+        span = round(float((hi-lo+1)*rate*1000/len(iq)), 3)
+    return dict(near_full_scale=int(near.sum()), flat=flat, dc_dbfs=db(abs(iq.mean())),
+                ac_rms_dbfs=db(rms), crest_db=db(np.max(np.abs(ac))/rms) if rms else None,
+                span99_khz=span)
+
+
 @dataclass
 class Burst:
     mhz: int
@@ -52,14 +71,16 @@ class Burst:
     def spectrum(self):
         n = len(self.iq)
         window = np.hanning(n)
-        x = (self.iq - self.iq.mean()) * window
-        amplitude = np.abs(np.fft.fftshift(np.fft.fft(x))) / window.sum()
+        iq = self.iq.astype(np.complex128, copy=False)
+        ac = iq - iq.mean()
+        amplitude = np.abs(np.fft.fftshift(np.fft.fft(ac * window))) / window.sum()
+        quality = burst_quality(iq, self.bits, self.rate, ac, amplitude)
         db = 20 * np.log10(np.maximum(amplitude, 1e-7))
         peak = int(np.argmax(db))
         # Peak pooling for display only. Keep full precision IQ for export.
         bins = np.maximum.reduceat(db, np.arange(0, n, (n + 1023)//1024))
         return dict(ring=self.ring, mhz=self.mhz, rate=self.rate, bits=self.bits, count=n,
-                    timestamp=self.timestamp, source=self.source,
+                    timestamp=self.timestamp, source=self.source, quality=quality,
                     peak=self.mhz + (peak-n//2)*self.rate/n if db[peak] > -140 else None,
                     level=round(float(db[peak]), 2), floor=round(float(np.median(db)), 2),
                     bins=bins.round(2).tolist(),
@@ -107,13 +128,16 @@ def replay(raw):
     bits = int(label[2])
     iq = np.frombuffer(files["burst/burst.sigmf-data"], dtype="<c8")
     settings(mhz, rate, len(iq), bits)
-    if r or f or not np.isfinite(iq).all() or np.max(np.abs(iq)) > 1.42:
+    if (r or f or not np.isfinite(iq).all() or np.max(np.abs(iq.real)) > 1
+            or np.max(np.abs(iq.imag)) > 1):
         raise ValueError("Invalid recording")
     stamp = capture["core:datetime"]
     datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ")
     note = info.get("core:description","")
     ring = None
     if isinstance(note,str) and note.startswith("Rolling IQ "):
+        if label[1] != "RadioProbe" or len(iq) > 8192:
+            raise ValueError("Invalid rolling recording")
         ring = ring_stats(json.loads(note[11:]))
     return Burst(mhz, rate, bits, iq, label[1], stamp, ring)
 
@@ -223,10 +247,10 @@ class Receiver:
 def ring_stats(row):
     if not isinstance(row,dict):
         raise ValueError("Invalid ring metadata")
-    data = {k:row[k] for k in ("ring_us","probes","stalls","cursor")}
+    data = {k:row.get(k) for k in ("ring_us","probes","stalls","cursor")}
     if (any(type(v) is not int for v in data.values()) or
             not 0<data["ring_us"]<=10000000 or not 0<=data["cursor"]<16384 or
-            not 0<=data["stalls"]<data["probes"]<=100000 or type(row["frozen"]) is not bool):
+            not 0<=data["stalls"]<data["probes"]<=100000 or type(row.get("frozen")) is not bool):
         raise ValueError("Invalid ring telemetry")
     return dict(**data,frozen=row["frozen"])
 
@@ -254,7 +278,8 @@ def unified_capture(board, mhz, rate, count, bits, duration_ms=None, freeze_even
         if ring and not data:
             stats = ring_stats(row)
         part = bytes.fromhex(row["iq"])
-        if ((row["mhz"],row["rate"],row["count"])!=(mhz,rate,count) or
+        if (any(type(row.get(k)) is not int for k in ("mhz", "rate", "count", "offset", "crc")) or
+                (row["mhz"],row["rate"],row["count"])!=(mhz,rate,count) or
                 row["offset"]*3!=len(data) or len(part)!=min(288 if ring else 336,count*3-len(data)) or
                 not part or max(part[2::3])>15 or zlib.crc32(part)!=row["crc"]):
             raise ValueError("Invalid IQ chunk or CRC")
@@ -284,7 +309,8 @@ def integrated_stream(board, mhz, duration_ms):
         if row["type"]!="sample":
             continue
         packet = bytes.fromhex(row["samples"])
-        if (row["mhz"]!=mhz or row["period_us"]!=250 or row["offset"]*12!=len(data)
+        if (any(type(row.get(k)) is not int for k in ("mhz", "period_us", "offset", "crc")) or
+                row["mhz"]!=mhz or row["period_us"]!=250 or row["offset"]*12!=len(data)
                 or not packet or len(packet)!=min(24*12,goal*12-len(data))
                 or row["crc"]!=zlib.crc32(packet)):
             raise ValueError("Damaged or missing estimator block")
@@ -298,10 +324,14 @@ def integrated_stream(board, mhz, duration_ms):
         raise ValueError("Invalid estimator timestamps")
     if np.ptp(i)==0 and np.ptp(q)==0:
         raise ValueError("Estimator returned constant values")
+    regular = abs(delta-250) <= 25
+    edges = np.diff(np.r_[False, regular, False].astype(int))
+    spans = np.flatnonzero(edges == -1) - np.flatnonzero(edges == 1)
     # Preserve the native signed sums. The timebase is the firmware clock,
     # not the PC arrival time and not an assertion of a uniform sample grid.
     return dict(mhz=mhz,stamp=stamp,elapsed=int(t[-1]),count=goal,
                 rate=round(1e6*goal/t[-1],2),minimum=int(delta.min()),maximum=int(delta.max()),
                 jitter99=round(float(np.percentile(abs(delta-250),99)),1),
                 irregular=int(np.sum(abs(delta-250)>25)),saturated=int(np.sum(delta>=410)),
+                regular_count=int(regular.sum()), longest_regular=int(max(spans, default=0)),
                 rows=samples.tolist())

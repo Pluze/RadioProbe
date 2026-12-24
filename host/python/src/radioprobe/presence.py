@@ -65,6 +65,7 @@ class History:
                     latest = db.execute("SELECT max(at) FROM scans").fetchone()[0]
                     if latest:
                         room.archive(db,latest)
+                        room.coverage(db,latest//60-1500,latest//60)
                     db.execute("UPDATE signals SET state='paused', misses=0 WHERE state IN ('live','fading')")
                     db.commit()
                     self.ready = True
@@ -83,6 +84,8 @@ class History:
             return bool(db.execute("SELECT details FROM preferences").fetchone()[0])
 
     def scan(self, at, boot, rows, dropped=0, wifi=None, details=()):
+        if type(dropped) is not int or dropped < 0:
+            raise ValueError("Invalid omitted report count")
         found = observations(boot, rows)
         with self.db() as db:
             previous = db.execute("SELECT max(at) FROM scans").fetchone()[0]
@@ -154,7 +157,7 @@ class History:
         with self.db() as db:
             db.execute("UPDATE baseline SET start=0")
             db.execute("UPDATE notices SET retry=0,failures=0,period='',sent=0")
-            for name in ("room_minutes","radio_facts","reception","strong_windows","quiet_counts","profiles","periods","transitions","distribution","highlights","daily_counts","daily_tags","daily_wifi","candidates","signals", "events", "levels", "scans", "wifi", "survey"):
+            for name in ("room_coverage","room_minutes","radio_facts","reception","strong_windows","quiet_counts","profiles","periods","transitions","distribution","highlights","daily_counts","daily_tags","daily_wifi","candidates","signals", "events", "levels", "scans", "wifi", "survey"):
                 db.execute("DELETE FROM "+name)
 
     def snapshot(self, key="", page=0, query=""):
@@ -175,6 +178,10 @@ class History:
             levels = rows("SELECT minute,total/n AS rssi FROM levels WHERE id=? ORDER BY minute", key)
             counts = rows("""SELECT at/60 AS minute,max(seen) AS peak FROM scans WHERE at>=?
                           GROUP BY at/60 ORDER BY minute""", now-3600)
+            scans = rows("SELECT at,dropped FROM scans WHERE at>=? AND at<=? ORDER BY at", now-3600, now)
+            gaps = [b["at"]-a["at"] for a,b in zip(scans,scans[1:]) if b["at"]-a["at"] > 35]
+            sampling = dict(scans=len(scans), partial=sum(bool(s["dropped"]) for s in scans),
+                            gaps=len(gaps), longest_gap_s=max(gaps,default=None))
             wifi = rows("SELECT * FROM wifi ORDER BY channel")
             survey = db.execute("SELECT max(at) FROM survey").fetchone()[0]
             total = db.execute("SELECT count(*) FROM signals WHERE last>=?", (now-DAY,)).fetchone()[0]
@@ -182,7 +189,7 @@ class History:
             analysis = patterns.profiles(db,today-timedelta(days=6),today+timedelta(days=1),key) if selected else []
             return dict(analysis=analysis,live=live, recent=recent, history=history[:50], more=len(history)>50,
                         selected=selected, changes=changes, events=events, levels=levels,
-                        counts=counts, wifi=wifi, survey=survey, total=total, now=now)
+                        counts=counts, sampling=sampling, wifi=wifi, survey=survey, total=total, now=now)
 
 
 class Monitor:

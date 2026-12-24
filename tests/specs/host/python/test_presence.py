@@ -19,6 +19,17 @@ class PresenceTests(unittest.TestCase):
         self.t = int(time.time())-180
         self.row = dict(tag="abcdef012345", peaks_dbm=[-80, None, -50, -60, None, None, None, None])
 
+    def test_hourly_sampling_excludes_old_scans_and_preserves_gaps(self):
+        self.db.scan(self.t-4000, 1, [])
+        for seconds, lossy in [(0, 0), (10, 3), (60, 0), (95, 0), (167, 1)]:
+            self.db.scan(self.t+seconds, 1, [], dropped=lossy)
+        for dropped in (-1, True, 2.5):
+            with self.assertRaises(ValueError):
+                self.db.scan(self.t+170, 1, [], dropped=dropped)
+        self.assertEqual(self.db.snapshot()["sampling"], dict(scans=5, partial=2, gaps=2, longest_gap_s=72))
+        self.db.clear()
+        self.assertEqual(self.db.snapshot()["sampling"], dict(scans=0, partial=0, gaps=0, longest_gap_s=None))
+
     def test_lost_return_pause_and_identity(self):
         self.db.scan(self.t, 1, [self.row], wifi=[dict(channel=6, rssi_dbm=-68),
                                                 dict(channel=6, rssi_dbm=-62)])

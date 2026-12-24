@@ -81,7 +81,12 @@ def observe(db, at, previous, found, wifi, dropped, details, boot):
                DO UPDATE SET n=n+1""", (day.isoformat(),len(found)))
     if previous is None or previous//60!=at//60:
         room.archive(db,at)
-    quiet.gate(db,at,start,day.isoformat(),found)
+    if dropped:
+        # A partial inventory cannot establish a sustained net increase.
+        db.execute("UPDATE candidates SET streak=0")
+        db.execute("DELETE FROM strong_windows")
+    else:
+        quiet.gate(db,at,start,day.isoformat(),found)
     evidence.record(db,day.isoformat(),at,found)
     patterns.update(db,at,details,boot)
     count = db.execute("SELECT count(*) FROM candidates WHERE streak=3 AND confirmed=0").fetchone()[0]
@@ -95,6 +100,7 @@ def observe(db, at, previous, found, wifi, dropped, details, boot):
         db.execute("DELETE FROM daily_tags WHERE day<?", (cutoff,))
         patterns.prune(db,cutoff)
         db.execute("DELETE FROM room_minutes WHERE day<?",(cutoff,))
+        db.execute("DELETE FROM room_coverage WHERE minute NOT IN (SELECT minute FROM room_minutes)")
         db.execute("DELETE FROM quiet_counts WHERE day<?",(cutoff,))
         db.execute("DELETE FROM distribution WHERE day<?", (cutoff,))
         db.execute("DELETE FROM highlights WHERE day<?", (cutoff,))

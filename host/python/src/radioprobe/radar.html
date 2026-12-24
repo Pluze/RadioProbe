@@ -40,6 +40,7 @@
 </div>
 <div class="lower">
 <section><h2>Room activity <small>LAST HOUR</small></h2><canvas id="trend" width="820" height="220" aria-label="Peak BLE tag count per minute"></canvas>
+<p id="sampling"></p>
 <p>Peak tags per minute · blank intervals have no observations.</p>
 <h2>Wi-Fi channels <small id="survey"></small></h2><div id="wifi"></div><p>Results per channel · strongest RSSI in dBm. No Wi-Fi client identities.</p></section>
 <section><h2>Recent changes <small>LOCAL TIME</small></h2><div id="events"></div></section>
@@ -49,8 +50,8 @@
 <div class="reports">
 <div><h3>Today's signal mix</h3><div id="mix"></div>
 <p><span class="strongKey">Strong</span> / Mid / Weak · average tags per scan in completed minutes. Thresholds at −55 and −72 dBm.</p></div>
-<div><h3>Unusual activity</h3><div id="baseline"></div><p id="context"></p>
-<p>Higher counts for two consecutive minutes above the rounded-up 90th percentile. Uses signals at −65 dBm or stronger. Missing minutes break the run.</p></div>
+<div><h3>Unusual activity</h3><div id="baseline"></div><p id="roomQuality"></p><p id="context"></p>
+<p>Higher counts for two consecutive minutes above the rounded-up 90th percentile. Uses signals at −65 dBm or stronger. Missing minutes and scans with omitted reports break the run.</p></div>
 <div><h3>Recurring signals · last 7 days</h3><div id="cycles"></div>
 <p>Estimates need four regular starts on one tag. Timing and signal strength cannot verify device identity.</p>
 <div id="support"></div></div></div></section>

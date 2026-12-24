@@ -345,7 +345,17 @@ Daily and weekly summaries use only observations within the reported dates.
 Hourly bars show mean tags per scan. The host weights each tag's smoothed
 minute RSSI by hits, separating strong (at least -55 dBm) and weak (below
 -72 dBm) observations. A separate -65 dBm threshold matches alert strength.
-The baseline uses minutes with at least three scans. After three prior dates
+The last-hour view counts scans with omitted reports and gaps over 35
+seconds between scans. Room patterns shows the number of completed
+minutes usable for comparison. Minutes with any omitted reports, fewer
+than three scans or unknown drop counts stay in the descriptive history
+and cannot establish a baseline or a sustained rise. Old minute totals
+regain coverage only when all their original scan counts are available.
+A partial scan also breaks an alert streak and resets the net-increase
+comparison. An omission can reflect an anonymous report or local overflow.
+It does not prove a change in the room.
+
+After three prior dates
 with at least ten such minutes each at the same local hour, it uses those
 hours. Until then it needs ten usable minutes in the preceding half hour.
 The last two completed minutes stay out of the sample. Two consecutive
