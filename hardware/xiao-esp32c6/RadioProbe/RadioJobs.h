@@ -3,7 +3,7 @@
 #include <atomic>
 #include "LinkTarget.h"
 
-enum Operation { WifiSurvey, WifiCheck, BleSurvey, BleDetails, BleRaw, BleExt, Csi, Gatt, Energy, Watch, Wpan, BleTrend, Activity, SensorStart, SensorStop, SensorBurst, StreamIQ, IQ };
+enum Operation { WifiSurvey, WifiList, WifiCheck, BleSurvey, BleDetails, BleRaw, BleExt, Csi, Gatt, Energy, Watch, Wpan, BleTrend, Activity, SensorStart, SensorStop, SensorBurst, StreamIQ, IQ };
 struct Job { int id; Operation operation; char tag[13]; bool fixture; unsigned mhz, rate, count, duration; LinkTarget target; };
 extern QueueHandle_t jobs;
 extern SemaphoreHandle_t output;

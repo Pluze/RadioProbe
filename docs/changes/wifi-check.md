@@ -15,3 +15,10 @@ Both native clients now derive the deadline and required sample count
 from this request alone. A failed TCP connection occupies its original
 sample slot so consumers can distinguish reachability loss from a
 truncated recording.
+
+Named discovery has its own capability, `wifi.list`. The passive
+recording path remains anonymous. Host-only `wifi.compare` works with
+the original check capability. It uses board round starts because USB
+arrival is delayed by failed connection attempts. Python stops waiting
+after 20 seconds without the first sample or eight seconds between
+samples, within the existing overall deadline.

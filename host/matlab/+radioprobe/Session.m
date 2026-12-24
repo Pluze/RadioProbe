@@ -69,6 +69,20 @@ classdef (Abstract) Session < handle
                             ~isequal(frame.seq,count-1) || count > expected
                         error("radioprobe:Order","Invalid sample sequence")
                     end
+                    if strcmp(operation,'wifi.list')
+                        raw = frame.ssid_hex;
+                        if ~ischar(raw) || (~isempty(raw) && isempty(regexp(raw,'^([0-9a-f]{2}){1,32}$','once'))) || ...
+                                ~isnumeric(frame.auth_mode) || ~isscalar(frame.auth_mode) || ...
+                                ~isfinite(frame.auth_mode) || frame.auth_mode < 0 || fix(frame.auth_mode) ~= frame.auth_mode || ...
+                                ~islogical(frame.open) || ~isequal(frame.open,frame.auth_mode == 0)
+                            error("radioprobe:Network","Invalid network description")
+                        end
+                        frame.ssid = '';
+                        if ~isempty(raw)
+                            octets = uint8(hex2dec(reshape(raw,2,[]).'));
+                            frame.ssid = native2unicode(octets.','UTF-8');
+                        end
+                    end
                 elseif strcmp(frame.type,'done')
                     if isfinite(expected) && count-1 ~= expected
                         error("radioprobe:Incomplete","Incomplete sample count")
