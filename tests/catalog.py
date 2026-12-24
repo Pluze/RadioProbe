@@ -20,6 +20,7 @@ CONTRACTS = {
     "host/python/test_categories.py": ("classification", "headless"),
     "host/python/test_evidence.py": ("evidence", "headless"),
     "host/python/test_room.py": ("room", "headless"),
+    "host/python/test_sensing.py": ("sensing", "headless"),
     "host/python/test_connectivity.py": ("connectivity", "headless"),
     "host/python/test_sdr.py": ("sdr", "headless"),
     "host/python/test_contract.py": ("transport", "headless"),

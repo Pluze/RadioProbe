@@ -13,6 +13,8 @@ function controls() {
     byId("ap").disabled = busy || byId("ap").options.length < 2;
     byId("samples").disabled = busy;
     byId("start").disabled = busy || !byId("ap").value;
+    byId("link").disabled = busy || byId("link").options.length < 2;
+    byId("sense").disabled = busy || !byId("link").value;
     byId("save").disabled = busy || !report;
 }
 function show(result) {
@@ -27,19 +29,38 @@ function show(result) {
         byId("rows").append(p);
     }
 }
-async function run(scan) {
+function showSense(s) {
+    const rate = s.breathing_bpm == null ? "No reliable estimate" :
+        s.breathing_bpm + " cycles/min · breathing candidate only";
+    byId("summary").textContent = s.motion.replaceAll("_"," ")+" · "+rate;
+    for (const text of [
+        "Signal check · "+s.reason.replaceAll("_"," "),
+        "Channel "+s.channel+" · "+s.usable+" / "+s.windows+" usable windows",
+        s.frames+" accepted frames · "+s.rejected+" excluded · "+(s.duration_ms/1000).toFixed(1)+" s",
+        "Quiet does not establish that the room is empty. Periodicity cannot identify a person."
+    ]) {
+        const p = document.createElement("p");
+        p.textContent = text;
+        byId("rows").append(p);
+    }
+}
+async function run(scan, sense=false) {
     const ap = byId("ap"), samples = byId("samples");
-    if (busy || (!scan && (!ap.value || !samples.reportValidity() || !samples.value))) return;
+    const link = byId("link");
+    if (sense && !link.value) return;
+    if (busy || (!scan && !sense && (!ap.value || !samples.reportValidity() || !samples.value))) return;
     busy = true;
     report = null;
+    byId("legend").hidden = scan || sense;
     byId("rows").replaceChildren();
     byId("summary").textContent = "Waiting for results";
     byId("notice").textContent = "";
-    byId("status").textContent = scan ? "Listening" : "Comparing";
+    byId("status").textContent = scan ? "Listening" : sense ? "Measuring CSI" : "Comparing";
+    if (scan) link.replaceChildren(new Option("Choose your access point",""));
     if (scan) ap.replaceChildren(new Option("Choose an open network",""));
     controls();
     try {
-        const result = await request(scan ? {action:"list"} :
+        const result = await request(sense ? {action:"sense",ssid_hex:link.value} : scan ? {action:"list"} :
             {action:"compare",ssid_hex:ap.value,samples:Number(samples.value)});
         if (result.cancelled) {
             byId("status").textContent = "Stopped";
@@ -57,11 +78,12 @@ async function run(scan) {
                 const option = new Option(label,net.ssid_hex);
                 option.disabled = !net.open || !net.ssid_hex;
                 ap.add(option);
+                if (net.ssid_hex) link.add(new Option(label,net.ssid_hex));
             }
-            byId("summary").textContent = seen.size+" network entries. Select an open network to begin.";
+            byId("summary").textContent = seen.size+" network entries. Choose an open network for TCP or your own link for CSI.";
         } else {
             report = result;
-            show(result);
+            if (sense) showSense(result.sensing); else show(result);
         }
         byId("status").textContent = "Complete";
     } catch (e) {
@@ -70,6 +92,8 @@ async function run(scan) {
         byId("notice").textContent = e.message;
     } finally { busy = false; controls(); }
 }
+byId("sense").onclick = ()=>run(false,true);
+byId("link").onchange = controls;
 byId("scan").onclick = ()=>run(true);
 byId("start").onclick = ()=>run(false);
 byId("ap").onchange = controls;

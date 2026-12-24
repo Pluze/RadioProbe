@@ -48,6 +48,9 @@ recovered = board.run("system.info");
 assert(recovered{1}.protocol == 1)
 named = board.run("wifi.list");
 assert(named{2}.open && strcmp(named{2}.ssid,sprintf('Lab\n"')))
+expectFailure(board,"wifi.sense","radioprobe:Incomplete")
+info = board.run("system.info");
+assert(info{1}.protocol == 1)
 synthetic = [{struct('type','accepted')},repmat(energy(2),1,32),{struct('status','complete')}];
 for i = 1:32
     synthetic{i+1}.seq = i-1;

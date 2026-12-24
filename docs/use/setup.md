@@ -171,3 +171,39 @@ The [protocol](../reference/serial-protocol.md#independent-wi-fi-check)
 defines the two fixed addresses, units and errors. A successful handshake
 does not prove DNS, TLS or captive portal access. Simultaneous failures on
 independent paths warrant checking shared upstream infrastructure.
+
+## Fixed link sensing
+
+Use a stationary board and your own 2.4 GHz access point in a controlled
+space with consent from everyone present. This mode listens without joining
+and requires no password. Choose a unique network name. Keep the path still
+during setup and the first 12 seconds of calibration. Observe for another
+60 seconds. Other radio jobs must wait.
+
+In Studio open **Wi-Fi checks**, **Show names**, **Passive link**, then
+**Measure CSI**. Stop cancels the job. Save JSON contains only the result.
+For the Python CLI, replace Lab with your network name. Shell history can
+retain that name.
+
+    .venv/bin/radioprobe --port PORT --sense-ssid Lab wifi.sense
+
+Python and MATLAB expose the raw [fixed windows](../reference/serial-protocol.md#wifisense).
+A MATLAB session can read them with the following calls.
+
+    board = radioprobe.Device("PORT");
+    frames = board.run("wifi.sense",[],struct("ssid_hex","4c6162"));
+    clear board
+
+Python and Studio normalize each window by mean magnitude, interpolate
+short gaps on the board clock and compare shape changes with a robust
+baseline. Three large changes in five windows suggest motion. Quiet cannot
+establish absence. Poor coverage, an unstable baseline or a transient can
+prevent a breathing estimate. A candidate in cycles per minute requires a
+shared peak from 0.12 to 0.50 Hz across coefficient groups and agreement
+between the two halves. A null value means no reliable estimate. Mechanical
+vibration can produce a similar peak. These experimental signals cannot
+identify a person or support medical decisions.
+
+If no matching CSI arrives, check that the selected AP is transmitting
+compatible Wi-Fi frames. Try a busier dedicated link or reposition it.
+Ordinary background surveys never start this operation.

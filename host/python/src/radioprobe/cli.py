@@ -19,7 +19,10 @@ def main():
     parser.add_argument("--log", help="New JSONL file for rf.log")
     parser.add_argument("--open-ssid", help="Exact name of an authorized open Wi-Fi network")
     parser.add_argument("--samples", type=int, default=10, help="wifi.check rounds (1 to 240)")
+    parser.add_argument("--sense-ssid", help="Authorized fixed link for passive wifi.sense")
     args = parser.parse_args()
+    if "wifi.sense" in args.operations and not args.sense_ssid:
+        parser.error("wifi.sense requires --sense-ssid")
     if {"wifi.check", "wifi.compare"}.intersection(args.operations):
         if not args.open_ssid or len(args.open_ssid.encode()) > 32 or "\0" in args.open_ssid:
             parser.error("wifi.check requires --open-ssid (1 to 32 UTF-8 bytes)")
@@ -33,6 +36,10 @@ def main():
         with Device(args.port) as board:
             capabilities = None
             for op in args.operations:
+                if op == "wifi.sense":
+                    from .sensing import capture
+                    print(json.dumps(capture(board, args.sense_ssid.encode().hex())), flush=True)
+                    continue
                 if op == "wifi.compare":
                     for row in compare(board, args.open_ssid.encode().hex(), args.samples):
                         print(json.dumps(row), flush=True)

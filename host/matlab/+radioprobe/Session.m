@@ -28,6 +28,9 @@ classdef (Abstract) Session < handle
                     validateattributes(params.samples,{'numeric'},{'scalar','integer','>=',1,'<=',240})
                     expected = double(params.samples);
                     budget = 20 + 4*expected;
+                case "wifi.sense"
+                    expected = 360;
+                    budget = 100;
                 case "wifi.csi"
                     expected = 12;
                 case "wifi.activity"

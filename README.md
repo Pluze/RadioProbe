@@ -9,6 +9,7 @@ The two native clients work independently.
 | Question | Tool |
 | --- | --- |
 | Which networks are nearby and can both paths connect? | [Wi-Fi names and host comparison](docs/use/setup.md#independent-wi-fi-check) |
+| Did a fixed Wi-Fi link change? | [Experimental motion and breathing candidates](docs/use/setup.md#fixed-link-sensing) |
 | Which channels are busy? | Wi-Fi activity counts, IEEE 802.15.4 energy and frame counts |
 | How does reception change as I move? | BLE advertisements, extended scans, RSSI trends and a proximity view |
 | What changed during a recording? | Studio waterfall, channel comparisons, CSI and playback |

@@ -50,7 +50,7 @@ static void dispatch(char *line) {
     for (size_t i = 0; i < 32; ++i) {
       snprintf(digest + 2 * i, 3, "%02x", (unsigned)description->app_elf_sha256[i]);
     }
-    snprintf(fields, sizeof(fields), "\"protocol\":1,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]", digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)millis(), die, (int)esp_reset_reason());
+    snprintf(fields, sizeof(fields), "\"protocol\":1,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"wifi.sense\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]", digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)millis(), die, (int)esp_reset_reason());
     emit(id, "result", fields);
   } else if (!strcmp(cmd, "sdr.freeze")) {
     auto target = cJSON_GetObjectItemCaseSensitive(root,"job_id");
@@ -81,6 +81,7 @@ static void dispatch(char *line) {
     else if (!strcmp(cmd, "ble.scan")) op = BleDetails;
     else if (!strcmp(cmd, "ble.raw")) op = BleRaw;
     else if (!strcmp(cmd, "ble.ext")) op = BleExt;
+    else if (!strcmp(cmd, "wifi.sense")) op = FixedCsi;
     else if (!strcmp(cmd, "wifi.csi")) op = Csi;
     else if (!strcmp(cmd, "gatt.read")) op = Gatt;
     else if (!strcmp(cmd, "rf.energy")) op = Energy;
@@ -100,6 +101,14 @@ static void dispatch(char *line) {
       Job job{};
       job.id = id;
       job.operation = op;
+      if (op == FixedCsi) {
+        auto ssid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "ssid_hex"));
+        if (!job.target.parse(ssid, 1)) {
+          emit(id, "error", "\"code\":\"invalid_target\"");
+          cJSON_Delete(root);
+          return;
+        }
+      }
       if (op == WifiCheck) {
         auto ssid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "ssid_hex"));
         auto samples = cJSON_GetObjectItemCaseSensitive(root, "samples");

@@ -13,9 +13,15 @@
 <div class="row"><button class="primary" id="start" disabled>Join and compare</button>
 <button id="stop" disabled>Stop</button></div>
 <p>Choose an authorized open network. The probe uses the strongest open match by name. The computer keeps its existing route. Both contact 1.1.1.1 and 8.8.8.8 on TCP port 443. Allow about three seconds per round.</p>
+<h2>Motion and breathing · experimental</h2>
+<p>Use your own fixed access point with everyone’s consent. The board listens without joining.
+Keep the first 12 seconds still for calibration, then observe for 60 seconds. Allow extra time for setup.
+Movement can come from objects. Fans can imitate breathing. Never use this for health decisions.</p>
+<div class="row"><label>Passive link <select id="link" disabled><option value="">Scan to choose a link</option></select></label>
+<button id="sense" disabled>Measure CSI</button></div>
 <div id="notice" role="alert"></div></section>
-<section><div class="row"><h2>Connection results</h2><button disabled id="save">Save JSON</button></div>
+<section><div class="row"><h2>Results</h2><button disabled id="save">Save JSON</button></div>
 <p id="summary">No comparison yet.</p>
-<small>Times are in milliseconds. A dash means the connection failed. Unpaired rounds have no host reading within 900 ms. A TCP connection alone cannot confirm web access.</small>
+<small id="legend">Times are in milliseconds. A dash means the connection failed. Unpaired rounds have no host reading within 900 ms. A TCP connection alone cannot confirm web access.</small>
 <div id="rows"></div></section>
 </main></body></html>

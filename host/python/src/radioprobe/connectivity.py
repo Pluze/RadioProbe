@@ -110,11 +110,11 @@ def experiment(studio, action, data):
     from . import Device
     with studio.lock:
         if action == "stop":
-            if studio.radio in ("wifi.list", "wifi.compare"):
+            if studio.radio in ("wifi.list", "wifi.compare", "wifi.sense"):
                 studio.cancel_radio.set()
                 return {"requested": True}
             return {"requested": False}
-        if action not in ("list", "compare"):
+        if action not in ("list", "compare", "sense"):
             raise ValueError("Unknown Wi-Fi action")
         if studio.radio or studio.monitor.active or studio.status == "running":
             raise ValueError("USB busy. Stop the other experiment first.")
@@ -122,6 +122,9 @@ def experiment(studio, action, data):
         studio.cancel_radio.clear()
     try:
         with Device(studio.port) as board:
+            if action == "sense":
+                from .sensing import capture
+                return {"sensing": capture(board, data.get("ssid_hex"), studio.cancel_radio)}
             if action == "list":
                 info, = board.run("system.info")
                 if "wifi.list" not in info["capabilities"]:
