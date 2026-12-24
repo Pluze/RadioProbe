@@ -6,7 +6,7 @@
 
 QueueHandle_t jobs;
 SemaphoreHandle_t output;
-std::atomic<int> active{0}, cancelled{0};
+std::atomic<int> active{0}, cancelled{0}, ringJob{0}, freezeJob{0};
 static uint32_t boot;
 #include <driver/temperature_sensor.h>
 static temperature_sensor_handle_t dieSensor;
@@ -50,8 +50,16 @@ static void dispatch(char *line) {
     for (size_t i = 0; i < 32; ++i) {
       snprintf(digest + 2 * i, 3, "%02x", (unsigned)description->app_elf_sha256[i]);
     }
-    snprintf(fields, sizeof(fields), "\"protocol\":1,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]", digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)millis(), die, (int)esp_reset_reason());
+    snprintf(fields, sizeof(fields), "\"protocol\":1,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.check\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]", digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)millis(), die, (int)esp_reset_reason());
     emit(id, "result", fields);
+  } else if (!strcmp(cmd, "sdr.freeze")) {
+    auto target = cJSON_GetObjectItemCaseSensitive(root,"job_id");
+    xSemaphoreTake(output, portMAX_DELAY);
+    if (cJSON_IsNumber(target) && target->valueint>0 && target->valuedouble==ringJob.load()) {
+      freezeJob = target->valueint;
+      writeFrame(id,"result","\"requested\":true");
+    } else writeFrame(id,"error","\"code\":\"unknown_job\"");
+    xSemaphoreGive(output);
   } else if (!strcmp(cmd, "job.cancel")) {
     auto target = cJSON_GetObjectItemCaseSensitive(root, "job_id");
     // Serialize the decision and acknowledgement with the worker's terminal frame.
@@ -67,6 +75,7 @@ static void dispatch(char *line) {
     Operation op;
     bool known = true;
     if (!strcmp(cmd, "wifi.scan")) op = WifiSurvey;
+    else if (!strcmp(cmd, "wifi.check")) op = WifiCheck;
     else if (!strcmp(cmd, "ble.observe")) op = BleSurvey;
     else if (!strcmp(cmd, "ble.scan")) op = BleDetails;
     else if (!strcmp(cmd, "ble.raw")) op = BleRaw;
@@ -78,13 +87,46 @@ static void dispatch(char *line) {
     else if (!strcmp(cmd, "wifi.activity")) op = Activity;
     else if (!strcmp(cmd, "wpan.frames")) op = Wpan;
     else if (!strcmp(cmd, "ble.trend")) op = BleTrend;
+    else if (!strcmp(cmd,"sdr.stream")) op = StreamIQ;
+    else if (!strcmp(cmd, "sdr.iq") || !strcmp(cmd,"sdr.ring")) op = IQ;
+    else if (!strcmp(cmd, "sensor.burst")) op = SensorBurst;
     else if (!strcmp(cmd, "sensor.start")) op = SensorStart;
     else if (!strcmp(cmd, "sensor.stop")) op = SensorStop;
     else known = false;
     if (!known) emit(id, "error", "\"code\":\"unknown_op\"");
     else if (active.load()) emit(id, "error", "\"code\":\"busy\"");
     else {
-      Job job{id, op, {}, false};
+      Job job{};
+      job.id = id;
+      job.operation = op;
+      if (op == WifiCheck) {
+        auto ssid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "ssid_hex"));
+        auto samples = cJSON_GetObjectItemCaseSensitive(root, "samples");
+        if (strstr(line, "\\u0000") || !cJSON_IsNumber(samples) ||
+            samples->valuedouble != samples->valueint || !job.target.parse(ssid, samples->valueint)) {
+          emit(id, "error", "\"code\":\"invalid_target\"");
+          cJSON_Delete(root);
+          return;
+        }
+      }
+      if (op == IQ || op == StreamIQ) {
+        auto number = [root](const char *name) -> unsigned {
+          auto v = cJSON_GetObjectItemCaseSensitive(root,name);
+          return cJSON_IsNumber(v) && v->valueint>0 && v->valuedouble==v->valueint ? v->valueint : 0;
+        };
+        job.mhz=number("mhz"); job.rate=number("rate"); job.count=number("count");
+        const bool ring = !strcmp(cmd,"sdr.ring");
+        job.duration = (ring || op==StreamIQ) ? number("duration_ms") : 0;
+        if ((op==StreamIQ && (job.duration<100 || job.duration>8000 || job.rate || job.count)) ||
+            (ring && (job.duration<100 || job.duration>8000 || job.count>8192)) ||
+            job.mhz<2412 || job.mhz>2462 || (job.mhz-2412)%5 ||
+            (op==IQ && ((job.rate!=16 && job.rate!=40 && job.rate!=80) ||
+            job.count<256 || job.count>16380))) {
+          emit(id,"error","\"code\":\"invalid_iq\"");
+          cJSON_Delete(root);
+          return;
+        }
+      }
       if (op == Gatt) {
         auto tag = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "tag"));
         auto profile = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "profile"));
@@ -98,6 +140,8 @@ static void dispatch(char *line) {
         job.fixture = !strcmp(profile, "fixture");
       }
       active = id; cancelled = 0;
+      freezeJob = 0;
+      ringJob = (op==IQ && job.duration) ? id : 0;
       emit(id, "accepted", "\"queued\":true");
       xQueueSend(jobs, &job, portMAX_DELAY);
     }

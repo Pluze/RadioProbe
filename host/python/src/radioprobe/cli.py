@@ -16,7 +16,14 @@ def main():
     parser.add_argument("--profile", choices=["model", "fixture"], default="model")
     parser.add_argument("--cycles", type=int, default=1200, help="Total windows for rf.log")
     parser.add_argument("--log", help="New JSONL file for rf.log")
+    parser.add_argument("--open-ssid", help="Exact name of an authorized open Wi-Fi network")
+    parser.add_argument("--samples", type=int, default=10, help="wifi.check rounds (1 to 240)")
     args = parser.parse_args()
+    if "wifi.check" in args.operations:
+        if not args.open_ssid or len(args.open_ssid.encode()) > 32 or "\0" in args.open_ssid:
+            parser.error("wifi.check requires --open-ssid (1 to 32 UTF-8 bytes)")
+        if not 1 <= args.samples <= 240:
+            parser.error("wifi.check requires 1 to 240 samples")
     if "rf.log" in args.operations and (not args.log or args.cycles < 2):
         parser.error("rf.log needs --log PATH and at least two cycles")
     if "gatt.read" in args.operations and not args.tag:
@@ -33,6 +40,8 @@ def main():
                 if capabilities is not None and op != "system.info" and op not in capabilities:
                     raise RuntimeError(f"Operation unavailable on this firmware: {op}")
                 params = dict(tag=args.tag, profile=args.profile) if op == "gatt.read" else {}
+                if op == "wifi.check":
+                    params = dict(ssid_hex=args.open_ssid.encode().hex(), samples=args.samples)
                 for frame in board.run(op, **params):
                     if op == "system.info":
                         capabilities = frame.get("capabilities")

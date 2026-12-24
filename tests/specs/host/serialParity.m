@@ -35,6 +35,17 @@ empty = board.run("wifi.scan");
 assert(numel(empty) == 2 && strcmp(empty{2}.status,'complete'))
 recovered = board.run("system.info");
 assert(recovered{1}.protocol == 1)
+params = struct('ssid_hex','4c6162','samples',1);
+link = board.run("wifi.check",[],params);
+assert(link{2}.tcp1_ms == -1 && link{2}.tcp2_ms == 25)
+try
+    board.run("wifi.check",[],params);
+    error("radioprobe:UnexpectedSuccess","Accepted missing Wi-Fi sample")
+catch err
+    assert(strcmp(err.identifier,'radioprobe:Incomplete'),err.message)
+end
+recovered = board.run("system.info");
+assert(recovered{1}.protocol == 1)
 synthetic = [{struct('type','accepted')},repmat(energy(2),1,32),{struct('status','complete')}];
 for i = 1:32
     synthetic{i+1}.seq = i-1;

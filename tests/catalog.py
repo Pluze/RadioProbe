@@ -18,6 +18,7 @@ CONTRACTS = {
     "host/python/test_presence.py": ("presence", "headless"),
     "host/python/test_bulletins.py": ("bulletins", "headless"),
     "host/python/test_categories.py": ("classification", "headless"),
+    "host/python/test_sdr.py": ("sdr", "headless"),
     "host/python/test_contract.py": ("transport", "headless"),
     "host/matlab/guiUnavailable.m": ("recovery", "hidden-gui"),
     "host/matlab/guiJourney.m": ("workflow", "connected-gui"),

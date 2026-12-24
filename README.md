@@ -8,10 +8,13 @@ The two native clients work independently.
 
 | Question | Tool |
 | --- | --- |
+| Can an independent board reach the Internet? | [Open Wi-Fi TCP check](docs/use/setup.md#independent-wi-fi-check) |
 | Which channels are busy? | Wi-Fi activity counts, IEEE 802.15.4 energy and frame counts |
 | How does reception change as I move? | BLE advertisements, extended scans, RSSI trends and a proximity view |
 | What changed during a recording? | Studio waterfall, channel comparisons, CSI and playback |
+| Can I test a link? | Offline modem loopback or an explicit ten-second BLE temperature demo |
 | Is the board healthy? | Boot identity, heap, temperature and timing reports |
+| Can I capture raw IQ? | [Radio Playground](docs/use/sdr.md) with on-board C6 IQ, spectrum, waterfall and SigMF replay |
 
 Use only authorized devices and environments. BLE observations can contain
 identifiers. Read-only GATT still connects to a peer. Keep recordings private.

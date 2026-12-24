@@ -55,7 +55,10 @@ void worker(void *) {
     bool failed = false;
     uint32_t dropped = 0;
     const char *error = nullptr;
-    if (job.operation == Energy || job.operation == Watch || job.operation == Wpan) {
+    if (job.operation == IQ || job.operation == StreamIQ) {
+      error = advertising ? "sensor_active" : (job.operation == IQ ? iqBurst(job) : iqStream(job));
+      failed = error != nullptr;
+    } else if (job.operation == Energy || job.operation == Watch || job.operation == Wpan) {
       // The STA continues to contend for the shared RF path after scanDelete().
       if (advertising) error = "sensor_active";
       else if (!WiFi.mode(WIFI_OFF)) error = "wifi_release";
@@ -65,6 +68,9 @@ void worker(void *) {
     } else if (job.operation == Csi || job.operation == Activity) {
       error = advertising ? "sensor_active" :
         (job.operation == Csi ? csiSurvey(job.id) : activitySurvey(job.id));
+      failed = error != nullptr;
+    } else if (job.operation == WifiCheck) {
+      error = advertising ? "sensor_active" : checkLink(job);
       failed = error != nullptr;
     } else if (job.operation == WifiSurvey) {
       WiFi.mode(WIFI_STA);
@@ -79,7 +85,22 @@ void worker(void *) {
       WiFi.scanDelete();
     } else {
       if (!bleReady) { BLEDevice::init("RadioProbe Demo"); installGapHandler(); bleReady = true; }
-      if (job.operation == SensorStart || job.operation == SensorStop) {
+      if (job.operation == SensorBurst) {
+        if (advertising) error = "sensor_active";
+        else if (cancelled != job.id) {
+          if (!sensor(true)) error = "demo_control";
+          else {
+            uint32_t start = millis();
+            for (int i=0; i<20 && cancelled!=job.id; ++i) {
+              hundredths = 2000 + i*10;
+              temperature->setValue((uint8_t *)&hundredths, sizeof(hundredths));
+              temperature->notify();
+              while (millis()-start < (i+1)*500u && cancelled!=job.id) delay(20);
+            }
+            if (!sensor(false)) error = "demo_stop";
+          }
+        }
+      } else if (job.operation == SensorStart || job.operation == SensorStop) {
         if (!sensor(job.operation == SensorStart)) error = "demo_control";
       } else if (advertising && (job.operation == BleExt || job.operation == BleTrend || job.operation == Gatt)) {
         error = "sensor_active";
@@ -98,6 +119,7 @@ void worker(void *) {
                error);
     else
       snprintf(fields, sizeof(fields), "\"status\":\"%s\"", status);
+    ringJob = 0;
     active = 0;
     writeFrame(job.id, "done", fields);
     xSemaphoreGive(output);

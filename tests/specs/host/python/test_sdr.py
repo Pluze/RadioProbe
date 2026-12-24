@@ -1,0 +1,279 @@
+"""C6 receiver contract with independently encoded samples and failure paths."""
+from unittest import TestCase
+from unittest.mock import patch
+import zlib
+
+import numpy as np
+
+from radioprobe.sdr import Receiver, replay, settings, unpack
+from radioprobe.sdr_lab import demo
+
+
+class FakeUSB:
+    def __init__(self):
+        self.is_open = False
+        self.commands = []
+        self.buf = bytearray()
+        self.bad = False
+        self.info = b"C6SDR 6 burst 16380"
+
+    def open(self):
+        self.is_open = True
+
+    def close(self):
+        self.is_open = False
+
+    def reset_input_buffer(self):
+        self.buf.clear()
+
+    def write(self, raw):
+        cmd = raw.strip()
+        self.commands.append(cmd)
+        if cmd.startswith(b"SYNC "):
+            self.buf.extend(b"boot\n"+raw)
+        elif cmd==b"INFO":
+            self.buf.extend(self.info+b"\n")
+        elif cmd==b"TRANSPORT?":
+            self.buf.extend(b"TRANSPORT USB 0\n")
+        elif cmd==b"LIMITS?":
+            self.buf.extend(b'LIMITS {"bits":[8,10],"rates":[16000000,40000000,80000000]}\n')
+        elif cmd.startswith(b"CAP"):
+            # Positive quarter-rate complex tone, encoded with the wire Q sign.
+            bits = int(cmd[3:5])//2
+            axis = 1 << (bits-2)
+            fields = [axis,0,0,-axis,-axis,0,0,axis]
+            word = sum((v % (1<<bits)) << (j*bits) for j,v in enumerate(fields))
+            packet = word.to_bytes(bits,"little")*256
+            crc = zlib.crc32(packet) ^ int(self.bad)
+            self.buf.extend(f"DATA 1024 {crc:08x} 90\n".encode()+packet)
+        else:
+            self.buf.extend(b"OK\n")
+        return len(raw)
+
+    def read(self, n):
+        n = min(n, 37)
+        part = self.buf[:n]
+        del self.buf[:n]
+        return bytes(part)
+
+    def read_until(self, sep, size):
+        return self.read(min(size,self.buf.index(10)+1))
+
+
+class SDRTests(TestCase):
+    def setUp(self):
+        mock = patch("radioprobe.sdr.serial.Serial",return_value=FakeUSB())
+        mock.start()
+        self.addCleanup(mock.stop)
+        self.rx = Receiver("test")
+        self.addCleanup(self.rx.close)
+
+    @patch("radioprobe.sdr.time.sleep")
+    def test_capture_and_export(self,_):
+        for bits in (8,10):
+            for rate,code in [(16,6),(40,1),(80,0)]:
+                b = self.rx.capture(2442,rate,1024,bits)
+                self.assertEqual(self.rx.stream.commands[-1],f"CAP{bits*2} 1024 {code}".encode())
+                self.assertEqual(b.spectrum()["peak"],2442+rate/4)
+                self.assertAlmostEqual(b.spectrum()["level"],-6.02,places=2)
+                restored = replay(b.archive())
+                np.testing.assert_array_equal(b.iq,restored.iq)
+                self.assertEqual(restored.source,"C6SDR")
+        self.rx.close()
+        self.assertEqual(self.rx.stream.commands[-1],b"RELEASE")
+
+    @patch("radioprobe.sdr.time.sleep")
+    def test_wrong_firmware_and_crc_reconnect(self,_):
+        stream = self.rx.stream
+        stream.info = b"other"
+        with self.assertRaises(ValueError):
+            self.rx.capture(2442,16,1024,8)
+        self.assertFalse(stream.is_open)
+        self.assertFalse(any(c.startswith(b"FREQ") for c in stream.commands))
+        stream.info = b"C6SDR 6 burst 16380"
+        stream.bad = True
+        with self.assertRaisesRegex(ValueError,"corrupt"):
+            self.rx.capture(2442,16,1024,8)
+        self.assertFalse(stream.is_open)
+        stream.bad = False
+        self.assertEqual(self.rx.capture(2442,16,1024,8).spectrum()["peak"],2446)
+
+    def test_bounds(self):
+        self.assertEqual(unpack(bytes([128,128]),8)[0],-1+1j)
+        for cfg in [(2399,16,1024,8),(2442,20,1024,8),(2442,40,16384,8),(2442,40,1024,True)]:
+            with self.assertRaises(ValueError):
+                settings(*cfg)
+        with self.assertRaises(ValueError):
+            replay(bytes(160001))
+        for size in (1024,16380):
+            data = demo(2442,40,size,10)
+            self.assertEqual(replay(data.archive()).source,"Synthetic")
+            self.assertAlmostEqual(data.spectrum()["peak"],2437,delta=40/size)
+            self.assertLessEqual(len(data.spectrum()["bins"]),1024)
+
+
+class PlaygroundTests(TestCase):
+    def test_loopback(self):
+        from radioprobe.playground import simulate
+        for modulation in ("OOK","BPSK","QPSK","16QAM","2FSK","AM","FM","Tone","Chirp"):
+            burst,link = simulate(2442,40,4096,10,modulation,60,1000,"Hello")
+            self.assertEqual(burst.source,"Synthetic")
+            if modulation in ("OOK","BPSK","QPSK","16QAM","2FSK"):
+                self.assertEqual(link["errors"],0)
+                self.assertEqual(link["message"],"Hello")
+            self.assertEqual(len(burst.spectrum()["bins"]),1024)
+        with self.assertRaises(ValueError):
+            simulate(2442,40,1024,10,"BPSK",20,0,"x"*32)
+
+    def test_protocol_one_chunks(self):
+        from radioprobe.sdr import unified_capture
+        from unittest.mock import Mock
+        board = Mock()
+        rows = []
+        for i in range(0,1024,112):
+            data = ((256 | (768<<10)).to_bytes(3,"little"))*min(112,1024-i)
+            rows.append(dict(type="sample",offset=i,count=1024,mhz=2442,rate=16,
+                             iq=data.hex(),crc=zlib.crc32(data)))
+        board.run.return_value = rows+[dict(type="done",status="complete")]
+        b = unified_capture(board,2442,16,1024,10)
+        self.assertTrue(np.all(b.iq==.5+.5j))
+        self.assertEqual(replay(b.archive()).source,"RadioProbe")
+        for key in ("crc","offset","rate","count"):
+            rows[-1][key]+=1
+            with self.assertRaises(ValueError):
+                unified_capture(board,2442,16,1024,10)
+            rows[-1][key]-=1
+        board.run.return_value=rows
+        with self.assertRaises(ValueError):
+            unified_capture(board,2442,16,1024,10)
+
+    def test_ownership_released_after_failure(self):
+        from tempfile import TemporaryDirectory
+        from radioprobe.recording import Studio
+        from radioprobe.playground import transact
+        with TemporaryDirectory() as folder, patch("radioprobe.Device") as device:
+            studio = Studio("offline",folder)
+            studio.monitor.active = True
+            with self.assertRaises(ValueError):
+                transact(studio,"sensor.burst",())
+            device.assert_not_called()
+            studio.monitor.active = False
+            device.side_effect = OSError("test")
+            with self.assertRaises(OSError):
+                transact(studio,"sensor.burst",())
+            self.assertFalse(studio.radio)
+
+
+class RollingTests(TestCase):
+    def test_freeze_telemetry_and_replay(self):
+        from radioprobe.sdr import unified_capture
+        from unittest.mock import Mock
+        board = Mock()
+        rows = []
+        for off in range(0,1024,96):
+            data = bytes(3*min(96,1024-off))
+            rows.append(dict(type="sample",offset=off,count=1024,mhz=2437,rate=40,
+                             iq=data.hex(),crc=zlib.crc32(data)))
+        rows[0].update(ring_us=200001,probes=100,stalls=0,cursor=802,frozen=True)
+        board.run.return_value = rows+[dict(type="done",status="complete")]
+        b = unified_capture(board,2437,40,1024,10,2000)
+        self.assertTrue(b.ring["frozen"])
+        self.assertEqual(b.ring,replay(b.archive()).ring)
+        rows[0]["stalls"]=100
+        with self.assertRaises(ValueError):
+            unified_capture(board,2437,40,1024,10,2000)
+        with self.assertRaises(ValueError):
+            unified_capture(board,2437,40,16380,10,2000)
+
+    def test_estimator_timestamps_and_loss(self):
+        from radioprobe.sdr import integrated_stream
+        from unittest.mock import Mock
+        board = Mock()
+        samples = np.array([[t*250,t,-t] for t in range(1,401)],dtype="<i4")
+        samples[13,0]+=180
+        rows = []
+        for off in range(0,400,24):
+            data = samples[off:off+24].tobytes()
+            rows.append(dict(type="sample",offset=off,mhz=2442,period_us=250,
+                             crc=zlib.crc32(data),samples=data.hex()))
+        board.run.return_value = rows+[dict(type="done",status="complete")]
+        report = integrated_stream(board,2442,100)
+        self.assertEqual(report["rate"],4000)
+        self.assertEqual(report["irregular"],2)
+        self.assertEqual(report["saturated"],1)
+        self.assertEqual(report["rows"][-1],[100000,400,-400])
+        rows[2]["crc"]+=1
+        with self.assertRaises(ValueError):
+            integrated_stream(board,2442,100)
+        board.run.return_value = rows[1:]+[dict(type="done",status="complete")]
+        with self.assertRaises(ValueError):
+            integrated_stream(board,2442,100)
+
+    def test_bad_clock_or_constant_estimator(self):
+        from radioprobe.sdr import integrated_stream
+        from unittest.mock import Mock
+        for first, last, constant in [(-1, 100000, False), (250, 2100001, False), (250, 100000, True)]:
+            samples = np.zeros((400, 3), dtype="<i4")
+            samples[:, 0] = np.arange(1, 401)*250
+            samples[0, 0], samples[-1, 0] = first, last
+            if not constant:
+                samples[:, 1] = np.arange(400)
+            rows = []
+            for offset in range(0, 400, 24):
+                packet = samples[offset:offset+24].tobytes()
+                rows.append(dict(type="sample", offset=offset, mhz=2442, period_us=250,
+                                 crc=zlib.crc32(packet), samples=packet.hex()))
+            board = Mock()
+            board.run.return_value = rows + [dict(type="done",status="complete")]
+            with self.assertRaisesRegex(ValueError, "timestamps|constant"):
+                integrated_stream(board, 2442, 100)
+
+    def test_missing_archive_member(self):
+        from io import BytesIO
+        import tarfile
+        data = BytesIO()
+        with tarfile.open(fileobj=data, mode="w"):
+            pass
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            replay(data.getvalue())
+
+    def test_browser_dsp_reference(self):
+        """Compare the browser filter and spectrum against independent NumPy results."""
+        import json
+        from pathlib import Path
+        import shutil
+        import subprocess
+        if not shutil.which("node"):
+            self.skipTest("Node unavailable for browser DSP regression")
+        source = (Path(__file__).resolve().parents[4] / "host/python/src/radioprobe/sdr.js").read_text()
+        core = source[source.index("function readBurst("):source.index("let dspResult")]
+        core += source[source.index("function removeMean("):source.index("let stopSurvey")]
+        script = """
+        dspChecks();
+        const pattern=prefixReference(80);
+        if(prefixScan(pattern,16)!==null||prefixScan(pattern.slice(0,1024),80)!==null||
+           !prefixScan(pattern,80)[0].hit)throw Error("prefix rate or length");
+        const rows=Array.from({length:100},(_,k)=>[(k+1)*250,k%2?250:-250,k>=30&&k<38?4000:0]);
+        rows[33][0]+=50;
+        const result=streamEvents(rows,9);
+        if(result.excluded!==2||result.active!==1500||result.events.length!==2)
+            throw Error("event bridged rejected samples");
+        const y=channelize(tone(1024,-31250,250000),250000,-25000,4);
+        const s=channelSpectrum(y,62500);
+        let rejected=0;
+        for(const row of ["NaN,0","1,","1,2","1,2,3"]){
+            try{parseIQ("0,0\\n".repeat(255)+row);}catch(e){rejected++;}
+        }
+        console.log(JSON.stringify([y,s.power,rejected]));
+        """
+        result = subprocess.run(["node"], input=core+script, capture_output=True,
+                                check=True, timeout=10, text=True)
+        pairs, spectrum, errors = json.loads(result.stdout)
+        self.assertEqual(errors, 4)
+        x = .75*np.exp(-2j*np.pi*np.arange(1024)*6250/250000)
+        h = np.hanning(65)*np.sinc(np.arange(-32,33)*.2)
+        y = np.convolve(x, h/h.sum(), mode="valid")[::4]
+        np.testing.assert_allclose(np.array(pairs) @ [1,1j], y, atol=1e-10)
+        window = np.hanning(len(y))
+        power = abs(np.fft.fftshift(np.fft.fft(y*window, 256))/window.sum())**2
+        np.testing.assert_allclose(spectrum, power, atol=1e-11)

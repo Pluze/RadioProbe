@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio Playground · RadioProbe</title><link rel="stylesheet" href="/sdr.css"><script defer src="/sdr.js"></script></head>
+<body><main>
+<header><h1>RadioProbe <span>/ Radio Playground</span></h1><nav id="nav" hidden><a href="/studio">Surveys &amp; recordings</a><a href="/radar">Presence radar</a></nav><b id="mode">INITIALIZING</b></header>
+<div class="tabs" role="group" aria-label="Workspace">
+<button id="receive" class="chosen">01 &nbsp; IQ receiver</button>
+<button id="generate">02 &nbsp; Signal simulator</button>
+<button id="air" hidden>03 &nbsp; BLE transmitter</button>
+<button id="check" hidden>Check board</button></div>
+<output id="board"></output>
+<section id="transmit" hidden>
+<h2>RadioProbe Demo <small>LIVE BLE · LIMITED TO 10 S</small></h2>
+<p>Advertise the board's own Environmental Sensing service (181A). Subscribe to 2A6E on your test receiver to see simulated values from 20.0 to 21.9 &deg;C. The board stops advertising automatically. Existing connections may remain.</p>
+<label><input type="checkbox" id="armed"> Enable one over-the-air test on my board</label>
+<div class="row"><button id="send" disabled>Advertise for 10 seconds</button><button id="abort" disabled>Stop now</button></div>
+<output id="sent">Idle · no transmission requested</output></section>
+<div id="instrument">
+<section id="synth" hidden><div class="row">
+<label>Waveform<select id="format"><option>QPSK</option><option>16QAM</option><option>BPSK</option><option>2FSK</option><option>OOK</option><option>AM</option><option>FM</option><option>Chirp</option><option>Tone</option></select></label>
+<label id="message">Payload · UTF-8<input id="text" value="Hello XIAO" maxlength="32"></label>
+<label>SNR · dB<input id="snr" type="number" value="18" min="-10" max="60"></label>
+<label>Offset · kHz<input id="offset" type="number" value="1000" min="-6000" max="6000"></label>
+</div><p>Local loopback · no RF output. Matched carrier and timing, eight samples per digital symbol. Lower SNR to introduce noise.</p>
+<div class="link"><canvas id="cloud" width="180" height="180" aria-label="Symbol constellation"></canvas><div><small>RECOVERED MESSAGE</small><h2 id="decoded">—</h2><p id="errors"></p></div></div>
+</section>
+<form id="controls">
+<label>Center · MHz<input id="mhz" type="number" min="2400" max="2483" value="2442" required></label>
+<label>Rate · MS/s<select id="rate"><option>16</option><option selected>40</option><option>80</option></select></label>
+<label>IQ samples<select id="count"><option>1024</option><option>2048</option><option selected>4096</option><option>8192</option><option>16380</option></select></label>
+<label>Bits / axis<select id="bits"><option>8</option><option selected>10</option></select></label>
+<button id="run" disabled>Start</button><button id="single" type="button" disabled>Single burst</button>
+</form>
+<section id="ringPanel" hidden>
+<div class="row"><h2>Rolling IQ <small>16,384 SAMPLE RING</small></h2>
+<label>Auto-freeze<select id="durationMs"><option value="500">0.5 s</option><option value="2000" selected>2 s</option><option value="5000">5 s</option><option value="8000">8 s</option></select></label>
+<button id="armRing">Arm buffer</button><button id="freeze" disabled>Freeze now</button></div>
+<p>Continuous overwrite while armed. Only the most recent window before a 512-sample guard is kept. Up to 8,192 samples. Freezing includes host and USB latency.</p>
+<output id="ringInfo" aria-live="polite"></output>
+<hr>
+<div class="row"><h2>Timed IQ stream <small>4 kS/s TARGET · INTEGRATED I/Q</small></h2>
+<label>Duration<select id="streamDuration"><option value="500">0.5 s</option><option value="2000" selected>2 s</option><option value="5000">5 s</option><option value="8000">8 s</option></select></label>
+<button id="stream">Record stream</button><button id="exportStream" disabled>Save timed CSV</button></div>
+<p>Uses the center above and a separate hardware integrator. Each row holds measured time and signed I/Q sums. Other receiver settings apply only to raw IQ.</p>
+<output id="streamInfo" aria-live="polite"></output>
+<canvas id="timed" width="1200" height="128" hidden aria-label="First 100 ms of timed sums"></canvas></section>
+<section id="dsp">
+<div class="row"><h2>SDR bench <small>LOCAL PROCESSING · NO RF OUTPUT</small></h2>
+<label><input type="checkbox" id="enableDSP" autocomplete="off"> Enable analysis</label></div>
+<div id="tools" hidden>
+<p>Use the last complete burst, replay a SigMF file below, or run a virtual transmitter. Local files stay in this browser during CSV processing.</p>
+<div class="row">
+<label>Input<select id="origin"><option value="burst">Current burst</option><option value="tone">Reference tone</option><option value="csv">Custom IQ · CSV</option></select></label>
+<label id="sampleLabel" hidden>Virtual rate · kS/s<select id="sampleRate"><option>125</option><option selected>250</option><option>1000</option></select></label>
+<label id="dacLabel" hidden>Virtual DAC<select id="dac"><option value="10">10 bits</option><option value="8">8 bits</option></select></label>
+<label id="toneLabel" hidden>Tone · kHz<input id="toneHz" type="number" step="any" value="31.25"></label>
+<label id="customLabel" hidden>i,q · 256 to 16,384 rows<input type="file" id="custom" accept=".csv,text/csv"></label>
+</div>
+<div class="row">
+<label>Input DC<select id="dc"><option value="keep">Keep</option><option value="remove">Remove mean</option></select></label>
+<label>Digital tune · kHz<input type="number" id="mix" value="0" step="any"></label>
+<label>Channel filter<select id="dec"><option value="1">Wide · 1x</option><option value="2">FIR · 2x</option><option value="4">FIR · 4x</option><option value="8">FIR · 8x</option><option value="16">FIR · 16x</option></select></label>
+<label>Detector<select id="detect"><option value="am">AM · envelope</option><option value="fm">FM · frequency</option><option value="phase">Phase · radians</option><option value="power">Power · dBFS</option></select></label>
+<label>Level gate · dBFS<input type="number" id="gate" min="-120" max="3" value="-25"></label>
+<button id="analyze">Analyze once</button><button id="verifyDSP">Self-test</button>
+</div>
+<output id="testResult" aria-live="polite"></output>
+<output id="dspInfo" aria-live="polite">Waiting for a burst</output>
+<div id="plots" hidden>
+<div class="stats"><div>RMS · dBFS<strong id="rms"></strong></div><div>Peak / mean · dB<strong id="papr"></strong></div><div>99% BW · kHz<strong id="obw"></strong></div><div>Peak offset · kHz<strong id="residual"></strong></div><div>Above gate<strong id="duty"></strong></div></div>
+<div class="row"><h2>Channel spectrum <small id="span"></small></h2><button id="saveDSP">Save channel CSV</button></div>
+<canvas id="channel" width="1200" height="154" aria-label="Filtered spectrum"></canvas>
+<div class="axis"><span id="lo"></span><span id="center"></span><span id="hi"></span></div>
+<div class="row"><h2 id="detector"></h2><small id="events"></small></div>
+<div class="link"><canvas id="scatter" width="160" height="160" aria-label="Filtered I and Q scatter"></canvas>
+<canvas id="demod" width="960" height="160" aria-label="Detection over time"></canvas></div>
+<p>Scatter at left · full window at right. Near-zero amplitude makes phase and frequency unreliable. Gate counts are per sample, with no gap filling.</p>
+</div>
+<div id="structure">
+<div class="row"><h2>Signal structure <small>RAW IQ · 3.2 + 0.8 μs</small></h2>
+<button id="inspectCP">Inspect burst</button><button id="hunt">Find pattern · up to 12 bursts</button>
+<button id="stopHunt" disabled>Stop search</button><button id="saveCP" disabled>Save scores</button></div>
+<p>Inspect the last complete 40 or 80 MS/s burst before filtering. Find pattern takes separate USB captures at the selected center, 40 MS/s and 8192 pairs each. A hit suggests an OFDM-like timing pattern only.</p>
+<output id="cpInfo">Idle</output>
+<div id="cpView" hidden>
+<canvas id="cpTrace" width="1200" height="140" aria-label="Normalized delayed correlation by timing phase"></canvas>
+<div class="axis"><span>0 μs</span><span>Strongest contrast · timing phase</span><span>4 μs</span></div>
+</div></div>
+<div id="slowBox" hidden>
+<div class="row"><h2>Transient timeline <small>TIMED IQ · FULL RECORD</small></h2>
+<label>Above median · dB<input type="number" id="rise" value="9" min="1" max="60" step="0.5"></label>
+<button id="inspectSlow">Analyze stream</button><button id="saveSlow" disabled>Save events</button></div>
+<p>Record a timed stream above. Interval-normalized I/Q excursions can reflect gain changes or noise. Gray gaps exclude intervals outside 225 to 275 μs.</p>
+<output id="slowInfo">Waiting for a stream</output>
+<div id="slowView" hidden>
+<canvas id="slowTrace" width="1200" height="154" aria-label="Peak deviation in each time bin"></canvas>
+<div class="axis"><span>0 s</span><span>Peak per bin · amber above threshold</span><span id="slowEnd"></span></div>
+</div></div>
+<div id="sweepBox" hidden>
+<div class="row"><h2>Band survey <small>USB RECEIVE · 11 SEQUENTIAL WINDOWS</small></h2>
+<button id="sweep">Sweep once</button><button id="stopSweep" disabled>Stop sweep</button><button id="saveSweep" disabled>Save survey</button></div>
+<p>2412 to 2462 MHz · center 5 MHz per step · 256 μs each · input mean removed. Measurements are sequential and uncalibrated. Stop after the current capture.</p>
+<output id="survey" aria-live="polite">Idle</output>
+<div id="bars"></div>
+</div>
+</div></section>
+<div class="status"><output id="state" aria-live="polite">Ready</output><span id="clock"></span></div>
+<div class="stats">
+<div>Peak · MHz<strong id="peak">—</strong></div><div>Peak · dBFS<strong id="level">—</strong></div>
+<div>Median bin · dBFS<strong id="floor">—</strong></div><div>RF time · &micro;s<strong id="duration">—</strong></div>
+<div>Bursts / s<strong id="fps">—</strong></div></div>
+<section><div class="row"><h2>Spectrum <small id="spacing"></small></h2><label><input type="checkbox" id="hold" checked> Peak hold</label><small id="cursor"></small><button id="csv" disabled>Save spectrum</button><button id="reset">Reset traces</button></div>
+<canvas id="fft" width="1200" height="248" aria-label="Hann spectrum in dBFS"></canvas>
+<div class="axis"><span id="left"></span><span id="mid"></span><span id="right"></span></div>
+<div class="row"><h2>Waterfall <small>NEWEST FIRST · ONE ROW PER BURST</small></h2><span class="key">−100 <i></i> 0 dBFS</span></div>
+<canvas id="water" width="1200" height="208" aria-label="Spectrum history, gaps excluded"></canvas></section>
+<section><div class="row"><h2>Baseband <small>FIRST 192 SAMPLES</small></h2><span class="legend">I <em>Q</em></span>
+<button id="save" disabled>Save burst</button><button id="open">Replay file</button><input id="file" hidden type="file" accept=".sigmf"></div>
+<canvas id="wave" width="1200" height="128" aria-label="In-phase and quadrature signal"></canvas></section>
+</div><footer>IQ receiver · Gaps between bursts · Host UTC timestamps · Hann window with DC removal · Uncalibrated levels in dBFS. Save stores the full IQ burst before windowing.</footer>
+</main></body></html>

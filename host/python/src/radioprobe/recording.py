@@ -24,6 +24,7 @@ class Studio:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.lock, self.stop = Lock(), Event()
         self.status, self.current, self.phase = "idle", "", ""
+        self.radio, self.cancel_radio = "", Event()
         self.boot = None
         self.monitor = Monitor(self)
 
@@ -38,7 +39,7 @@ class Studio:
                 or not 1 <= cycles <= 3600 or not 0 <= pause <= 3600 or not -99 <= threshold <= -10):
             raise ValueError("Invalid passive schedule")
         with self.lock:
-            if self.status == "running" or self.monitor.active:
+            if self.status == "running" or self.monitor.active or self.radio:
                 raise ValueError("Another experiment owns the port")
             previous = self.current
             self.current = stamp()

@@ -201,7 +201,7 @@ class Monitor:
                     raise ValueError("Monitor changed")
                 self.stop.set()
                 return
-            if self.active or self.studio.status == "running":
+            if self.active or self.studio.status == "running" or self.studio.radio:
                 raise ValueError("Stop the active experiment or monitor first")
             if action == "clear":
                 self.history.clear()

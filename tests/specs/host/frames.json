@@ -153,5 +153,11 @@
   {"id":19,"type":"done","status":"complete"},
   {"id":20,"type":"accepted"},
   {"id":20,"type":"done","status":"complete"},
-  {"id":21,"type":"result","protocol":1}
+  {"id":21,"type":"result","protocol":1},
+  {"id":22,"type":"accepted","queued":true},
+  {"id":22,"type":"sample","seq":0,"t_ms":5500,"channel":6,"rssi_dbm":-53,"tcp1_ms":-1,"tcp2_ms":25},
+  {"id":22,"type":"done","status":"complete"},
+  {"id":23,"type":"accepted","queued":true},
+  {"id":23,"type":"done","status":"complete"},
+  {"id":24,"type":"result","protocol":1}
 ]

@@ -39,9 +39,9 @@ async function poll(){
         if($("status").textContent==="Read failed")text("notice","");
         current=r.current;
         running=r.status==="running";
-        text("status",r.monitoring?"Radar active":running?"● Recording":r.status==="idle"?"Local · Ready":r.status);
+        text("status",r.monitoring?"Radar active":r.radio?"Playground active":running?"● Recording":r.status==="idle"?"Local · Ready":r.status);
         text("phase",r.phase);
-        $("stop").disabled=!running || run!==current; $("start").disabled=pending||running||r.monitoring;
+        $("stop").disabled=!running || run!==current; $("start").disabled=pending||running||r.monitoring||!!r.radio;
         const key=r.files.join();
         if(files!==key){
             files=key;

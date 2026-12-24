@@ -23,6 +23,7 @@ request. Consumers should wait for the target job's terminal frame.
 
 | Operation | Meaning |
 |---|---|
+| wifi.check | Associate with a specified open network, measure two TCP handshakes per round and disconnect. |
 | wifi.scan | Passive survey. One sample per scan result, with zero-based seq, channel, rssi_dbm and t_ms (32-bit board uptime at result reporting). |
 | ble.observe | Two-second passive scan. A single summary gives devices (distinct scan entries) and report time. |
 | ble.scan | Four-second active BLE scan with scan requests, no connections. One sample per scan entry. |
@@ -33,6 +34,11 @@ request. Consumers should wait for the target job's terminal frame.
 | ble.ext | Five-second active BLE 5 extended scan with both 1M and Coded PHY requested. |
 | wifi.csi | Twelve 250 ms windows of Wi-Fi coefficient summaries, rotating channels 1, 6 and 11. |
 | gatt.read | One explicit, read-only GATT request for a recent connectable tag and profile. |
+| sdr.ring | Roll a raw IQ buffer and return one window. |
+| sdr.freeze | Request an early window for the active ring job. |
+| sdr.stream | Collect timestamped integrated IQ readings. |
+| sdr.iq | One discontinuous C6 raw IQ burst. Requires integer mhz, rate and count. |
+| sensor.burst | Ten-second RadioProbe Demo peripheral with a board-side timeout. |
 | sensor.start | Start the RadioProbe Demo Environmental Sensing GATT service, UUID 181A, temperature 2A6E in hundredths of a degree Celsius. The demo varies the value while its worker is idle. |
 | sensor.stop | Stop advertising and pause updates. Existing clients may stay connected. |
 
@@ -251,3 +257,82 @@ one sample. Sensor start and stop have none. Variable scans may return
 zero rows. Sequence validation cannot reveal a missing final sample in
 a variable scan without a count reported independently by the producer.
 A sample callback is provisional until the terminal frame passes.
+
+
+### sdr.iq
+
+    {"id":42,"op":"sdr.iq","mhz":2437,"rate":40,"count":4096}
+
+Use a center of 2412 to 2462 MHz in steps of 5, a rate of 16, 40 or 80
+MS/s and 256 to 16380 complex samples. Invalid requests return invalid_iq
+before acceptance. An active sensor returns sensor_active. BLE and Wi-Fi
+measurements are serialized. Wi-Fi station mode is released before sending
+chunks. A hardware timeout or failed buffer guard returns iq_incomplete.
+
+Sample seq starts at zero. Each chunk echoes mhz, rate and count, and
+includes offset in complex samples, iq in lowercase hexadecimal and crc
+as the unsigned decimal CRC32 (zlib) of the decoded chunk bytes. Each
+sample uses three little-endian bytes. Bits 0 to 9 are signed I and 10
+to 19 signed negative Q. Bits 20 to 23 are zero. Normalize by 512 after
+sign extension. All but the final chunk hold 112 samples. Discard the
+burst on missing, corrupt or inconsistent chunks or incomplete terminal
+status. Cancellation is observed after bounded driver work and between
+chunks. USB speed limits update frequency independently of sample rate.
+
+### sdr.ring and sdr.freeze
+
+    {"id":43,"op":"sdr.ring","mhz":2437,"rate":40,"count":8192,"duration_ms":2000}
+    {"id":44,"op":"sdr.freeze","job_id":43}
+
+Use sdr.iq centers and rates, 256 to 8192 pairs and 100 to 8000 ms.
+The first chunk adds ring_us, probes, stalls (unchanged pointer checks),
+cursor and frozen (early stop). Chunks hold up to 96 pairs with the same
+packing and CRC as sdr.iq. Freeze preserves the window. Use job.cancel
+to discard it. Wait for the original job to finish before switching modes.
+
+### sdr.stream
+
+    {"id":45,"op":"sdr.stream","mhz":2442,"duration_ms":500}
+
+Use sdr.iq centers and 100 to 8000 ms. Expect four readings per ms.
+Chunks carry seq, offset in readings, mhz, period_us (250), crc and
+samples. Decode hexadecimal samples into up to 24 little-endian triples
+of uint32 elapsed microseconds, int32 I sum and int32 Q sum. Check CRC32
+over decoded bytes. Reject incomplete jobs, including stream_overflow
+when USB falls behind the 8192-reading queue. Timer jitter and integrator
+rearming affect the effective time covered by each reading.
+
+### sensor.burst
+
+No parameters or sample frames. An active peripheral returns sensor_active.
+On an idle radio, start the existing demo and update its simulated value at
+500 ms intervals for up to ten seconds. A job.cancel request ends the wait
+early. The worker requests advertising shutdown before the terminal frame.
+Check for demo_stop on shutdown failure. Existing sensor.start behavior is
+unchanged.
+
+## Independent Wi-Fi check
+
+    {"id":23,"op":"wifi.check","ssid_hex":"4c6162","samples":2}
+
+Supply 1–32 nonzero SSID bytes as lowercase hexadecimal and an integer
+sample count from 1 through 240. Invalid targets fail before acceptance
+with `invalid_target`. The worker passively scans, chooses the strongest
+visible open match and pins that BSSID for this job. It uses RAM storage.
+Association and IPv4 acquisition have a combined ten-second wait after
+the scan. A running demo sensor prevents association.
+
+Each sample has zero-based `seq`, round start `t_ms` (32-bit board uptime),
+`channel`, `rssi_dbm`, `tcp1_ms` and `tcp2_ms`. TCP connects run in order to
+1.1.1.1 and 8.8.8.8 on port 443 with a 1200 ms timeout each. A value of
+-1 means connect failed, including refusal or timeout. No payload is sent.
+Round starts are approximately three seconds apart. Both hosts allow
+20 seconds plus four seconds per requested round and require the full count.
+
+Cancellation takes effect between blocking calls, including after the scan
+or an in-flight connect. The worker disconnects and stops Wi-Fi on exit.
+Closing USB alone leaves the bounded job running. Errors include
+`sensor_active`, `station_setup`, `scan_failed`, `open_ap_missing`, `join_timeout`,
+`link_lost` and `wifi_release`. A complete job may contain failed connects.
+
+See the [Wi-Fi compatibility decision](../changes/wifi-check.md) before adding automatic surveys.

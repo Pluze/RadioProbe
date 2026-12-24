@@ -3,11 +3,14 @@ import hashlib
 from pathlib import Path
 import sys
 from radioprobe import Device
+from radioprobe.sdr import integrated_stream, unified_capture
 
 with Device(sys.argv[1]) as board:
     info, = board.run("system.info")
     assert info["protocol"] == 1
     elf = Path(__file__).resolve().parents[3] / "artifacts/build/RadioProbe.ino.elf"
+    if len(sys.argv)>2:
+        elf = Path(sys.argv[2])
     expected = hashlib.sha256(elf.read_bytes()).hexdigest()
     if info.get("firmware") != "0.1" or info.get("elf_sha256") != expected:
         raise RuntimeError("Board differs from the local firmware build. Check the uploaded image.")
@@ -18,6 +21,22 @@ with Device(sys.argv[1]) as board:
     assert {"rf.energy", "ble.raw","rf.watch","wifi.activity"} <= set(info["capabilities"])
     assert {"ble.ext", "wifi.csi", "gatt.read"} <= set(info["capabilities"])
     assert {"ble.trend","wpan.frames"} <= set(info["capabilities"])
+    assert {"sensor.burst","sdr.iq"} <= set(info["capabilities"])
+    request = board.send("sdr.iq",mhz=2443,rate=40,count=4096)
+    assert board.receive()==dict(type="error",id=request,code="invalid_iq")
+    for rate in (16,40,80):
+        burst = unified_capture(board,2437,rate,4096,10)
+        assert burst.iq.size==4096 and burst.source=="RadioProbe"
+    assert {"sdr.ring", "sdr.freeze", "sdr.stream"} <= set(info["capabilities"])
+    for op, args in (("sdr.ring", dict(rate=16, count=8193)), ("sdr.stream", dict(rate=16))):
+        request = board.send(op, mhz=2437, duration_ms=500, **args)
+        assert board.receive() == dict(type="error", id=request, code="invalid_iq")
+    window = unified_capture(board, 2437, 40, 8192, 10, 500)
+    assert window.iq.size == 8192 and window.ring
+    stream = integrated_stream(board, 2442, 500)
+    assert len(stream["rows"]) == 2000
+    assert next(iter(board.run("system.info")))["boot"] == info["boot"]
+    print("IQ validation and 3 rates passed",flush=True)
     wpan = list(board.run("wpan.frames"))
     assert wpan[-1]["status"] == "complete"
     assert [x["channel"] for x in wpan[1:-1]] == list(range(11,27))
@@ -39,6 +58,10 @@ with Device(sys.argv[1]) as board:
             assert x[key] is None or 0 <= x[key] <= 8000
         assert 1 <= sum(v is not None for v in x["peaks_dbm"]) <= x["reports"]
     print("Trend rows",len(trend)-2,flush=True)
+    assert "wifi.check" in info["capabilities"]
+    for params in ({}, {"ssid_hex":"00", "samples":1}, {"ssid_hex":"41", "samples":241}):
+        job = board.send("wifi.check", **params)
+        assert board.receive() == {"id":job,"type":"error","code":"invalid_target"}
     job = board.send("gatt.read")
     assert board.receive() == {"id":job,"type":"error","code":"invalid_target"}
     job = board.send("gatt.read", tag="000000000000", profile="fixture")
