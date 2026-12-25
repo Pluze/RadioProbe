@@ -6,7 +6,12 @@ namespace {
 // The ADC uses only the low 64 KiB of reserved bank 2. Keep report
 // storage beyond the 96 KiB estimator queue. The worker never runs GAP scans during IQ.
 static_assert(sizeof(BleStorage)<=0x7000);
-BleStorage &storage=*new (reinterpret_cast<void *>(0x40859000)) BleStorage;
+// Long IQ windows borrow this space only while the BLE host is parked.
+BleStorage *reportsBuffer;
+struct ScanStorage {
+  ScanStorage() { reportsBuffer=new (reinterpret_cast<void *>(0x40859000)) BleStorage; }
+  ~ScanStorage() { reportsBuffer->~BleStorage(); reportsBuffer=nullptr; }
+};
 PeerList peers;
 size_t used;
 uint32_t lost, finished;
@@ -39,7 +44,7 @@ void observeTrend(TrendReports &trends, const esp_ble_gap_ext_adv_report_t &r) {
 
 const char *emitTrends(int id) {
   for (unsigned i=0; i<trendCount && cancelled != id; ++i) {
-    const auto &t = std::get<TrendReports>(storage)[i];
+    const auto &t = std::get<TrendReports>(*reportsBuffer)[i];
     char tag[13], bins[64]={}, fields[320], mean[16]="null", jitter[16]="null";
     if (t.reports > 1) {
       double avg = (double)(t.last - t.first)/(t.reports-1);
@@ -117,9 +122,9 @@ void extendedEvent(esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
   else if (e == ESP_GAP_BLE_EXT_ADV_REPORT_EVT && phase == Running)
   {
     const auto &r = p->ext_adv_report.params;
-    if (auto *trends = std::get_if<TrendReports>(&storage)) observeTrend(*trends, r);
-    else if (auto *records = std::get_if<ExtendedReports>(&storage)) collect(*records, r);
-    else if (auto *legacy = std::get_if<LegacyReports>(&storage))
+    if (auto *trends = std::get_if<TrendReports>(reportsBuffer)) observeTrend(*trends, r);
+    else if (auto *records = std::get_if<ExtendedReports>(reportsBuffer)) collect(*records, r);
+    else if (auto *legacy = std::get_if<LegacyReports>(reportsBuffer))
       recordLegacy(*legacy, r.addr, r.event_type, r.adv_data, r.adv_data_len, r.rssi);
   }
   else if (e == ESP_GAP_BLE_SCAN_TIMEOUT_EVT && phase == Running)
@@ -158,6 +163,8 @@ bool setDemoAdvertising(bool enable) {
 }
 
 const char *extendedScan(const Job &job, uint32_t &dropped) {
+  ScanStorage scope;
+  auto &storage=*reportsBuffer;
   int id = job.id;
   const bool trend = job.operation == BleTrend;
   const bool extended = job.operation == BleExt;

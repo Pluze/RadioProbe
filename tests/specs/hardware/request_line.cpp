@@ -1,3 +1,4 @@
+#include "src/sdr/Frame.h"
 #include "src/sdr/Dual.h"
 #include "src/sdr/IQPair.h"
 #include "src/network/LinkEvidence.h"
@@ -10,6 +11,16 @@
 #include <cstring>
 
 int main() {
+  for (unsigned v=0; v<=10230; ++v) {
+    uint32_t words[10];
+    for (unsigned j=0;j<10;++j) {
+      unsigned a=v/10+(j<v%10);
+      words[j]=(a|((1023-a)<<10))^0x80200u;
+    }
+    auto sum=frame::sum10(words);
+    assert(sum==(v|((10230-v)<<16)));
+    assert(frame::compactPair(sum)==(v/40|(((10230-v)/40)<<8)));
+  }
   {
     using namespace dual;
     static uint32_t x[size], y[size];

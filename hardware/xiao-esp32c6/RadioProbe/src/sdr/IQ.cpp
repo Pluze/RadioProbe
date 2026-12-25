@@ -1,5 +1,6 @@
 #include "IQPair.h"
 #include "Dual.h"
+#include "Frame.h"
 bool dualMemory();
 bool rotateBanks(uint32_t);
 extern "C" void phy_set_freq(unsigned, int);
@@ -40,6 +41,7 @@ struct Window {
   unsigned first=0, elapsed=0, probes=0, stalls=0, cursor=0;
   bool frozen=false;
   dual::Span a,b;
+  frame::Report report;
 };
 
 volatile uint32_t *const other = reinterpret_cast<volatile uint32_t *>(0x40820000);
@@ -79,8 +81,9 @@ bool rolling(const Job &job, uint32_t divider, Window &window) {
 bool snapshot(const Job &job, Window &window) {
   const unsigned rate=job.rate, count=job.count;
   const bool paired=count==dual::count;
+  if (job.frameIQ && !frame::available()) return false;
   if (paired && (!dualMemory() || rate!=16 || job.duration || !job.packedIQ)) return false;
-  const unsigned limit=job.duration || paired ? ringSize : count;
+  const unsigned limit=job.duration || paired || job.frameIQ ? ringSize : count;
   Field setup[] = {
     {0x600a9804, UINT32_MAX, UINT32_MAX},
     {0x600a9814, 0x7ffff, 0x7ffff},
@@ -94,7 +97,7 @@ bool snapshot(const Job &job, Window &window) {
   const uint32_t request = count | ((rate == 16 ? 3u : rate == 40 ? 1u : 0u) << 15);
   const uint32_t run = request | BIT(31);
   for (unsigned i=0; i<=limit; ++i) samples[i] = marker;
-  if (paired) for (unsigned i=0;i<ringSize;++i) other[i]=marker;
+  if (paired || job.frameIQ) for (unsigned i=0;i<ringSize;++i) other[i]=marker;
   for (auto &f : setup) {
     f.before = REG_READ(f.address);
     REG_WRITE(f.address, (f.before & ~f.mask) | f.value);
@@ -102,7 +105,9 @@ bool snapshot(const Job &job, Window &window) {
   __asm__ volatile("fence rw,rw" ::: "memory");
   (void)REG_READ(owner);
   bool done;
-  if (paired) {
+  if (job.frameIQ) {
+    done=frame::acquire(setup[6].before,count==frame::longCount,window.report);
+  } else if (paired) {
     done=rotateBanks(setup[6].before);
   } else if (job.duration) {
     done = rolling(job, request & (3u<<15), window);
@@ -120,6 +125,7 @@ bool snapshot(const Job &job, Window &window) {
   }
   __asm__ volatile("fence rw,rw" ::: "memory");
   (void)REG_READ(owner);
+  if (job.frameIQ) return done;
   if (!done || samples[limit] != marker) return false;
   if (paired)
     return dual::identify(samples,window.a) && dual::identify(other,window.b) &&
@@ -152,7 +158,7 @@ const char *receive(const Job &job, Window &window) {
   const bool ok=snapshot(job,window);
   rom_chip_i2c_writeReg(0x62,1,16,old);
   if (wide) phy_set_freq(2412,0);
-  if (ok) {
+  if (ok && !job.frameIQ) {
     const unsigned first=window.a.length ? window.a.first : window.first;
     bool counter=true;
     for (unsigned i=1;i<64;++i)
@@ -169,7 +175,35 @@ const char *iqBurst(const Job &job) {
   const char *error = receive(job,window);
   esp_wifi_set_promiscuous(false);
   if (!WiFi.mode(WIFI_OFF)) return "wifi_release";
+  if (error && window.report.failure) {
+    switch (window.report.failure) {
+      case 1: return "iq_clock";
+      case 2: return "iq_boundary";
+      case 3: return "iq_gap";
+      case 4: return "iq_span";
+      case 5: return "iq_late";
+      case 6: return "iq_layout";
+    }
+  }
   if (error) return error;
+  if (job.frameIQ) {
+    const unsigned width=job.count==frame::longCount ? 2 : 4;
+    const unsigned step=288/width;
+    for (unsigned off=0;off<job.count && cancelled!=job.id;off+=step) {
+      auto *data=reinterpret_cast<const uint8_t *>(frame::base)+off*width;
+      unsigned bytes=min(step,job.count-off)*width;
+      char hex[577],fields[840];
+      hexBytes(hex,data,bytes);
+      snprintf(fields,sizeof(fields),
+        "\"seq\":%u,\"offset\":%u,\"mhz\":%u,\"rate\":16,\"count\":%u,\"decimate\":10,"
+        "\"visits\":%u,\"source\":%u,\"worst\":%u,\"crc\":%lu,\"iq\":\"%s\"",
+        off/step,off,job.mhz,job.count,window.report.visits,window.report.source,
+        window.report.worst,(unsigned long)esp_rom_crc32_le(0,data,bytes),hex);
+      emit(job.id,"sample",fields);
+      delay(1);
+    }
+    return nullptr;
+  }
   char meta[136] = "";
   if (job.duration) {
     snprintf(meta,sizeof(meta),",\"ring_us\":%u,\"probes\":%u,\"stalls\":%u,\"cursor\":%u,\"frozen\":%s",

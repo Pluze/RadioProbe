@@ -2,6 +2,7 @@
 #include "src/core/RequestLine.h"
 #include <cJSON.h>
 #include "src/sdr/Dual.h"
+#include "src/sdr/Frame.h"
 bool dualMemory();
 #include <esp_app_desc.h>
 #include <driver/usb_serial_jtag.h>
@@ -56,8 +57,8 @@ static void dispatch(char *line) {
     for (size_t i = 0; i < 32; ++i) {
       snprintf(digest + 2 * i, 3, "%02x", (unsigned)description->app_elf_sha256[i]);
     }
-    snprintf(fields, sizeof(fields), "\"protocol\":1,\"path_arp_hz\":1,\"iq_pair20\":true,\"iq_wide\":true,\"iq_dual\":%s,\"path_max_samples\":86400,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"largest_block_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"wifi.path\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"wifi.sense\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]",
-      dualMemory()?"true":"false", digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(),
+    snprintf(fields, sizeof(fields), "\"protocol\":1,\"path_arp_hz\":1,\"iq_pair20\":true,\"iq_wide\":true,\"iq_dual\":%s,\"iq_frame\":%s,\"path_max_samples\":86400,\"firmware\":\"0.1\",\"elf_sha256\":\"%s\",\"boot\":%lu,\"free_heap_bytes\":%lu,\"min_heap_bytes\":%lu,\"largest_block_bytes\":%lu,\"uptime_ms\":%lu,\"die_c\":%s,\"reset_reason\":%d,\"capabilities\":[\"wifi.scan\",\"wifi.list\",\"wifi.check\",\"wifi.path\",\"ble.observe\",\"ble.scan\",\"ble.raw\",\"ble.ext\",\"wifi.csi\",\"wifi.sense\",\"gatt.read\",\"rf.energy\",\"rf.watch\",\"wifi.activity\",\"ble.trend\",\"wpan.frames\",\"sdr.iq\",\"sdr.ring\",\"sdr.stream\",\"sdr.freeze\",\"sensor.burst\",\"sensor.start\",\"sensor.stop\",\"job.cancel\"]",
+      dualMemory()?"true":"false", frame::available()?"true":"false", digest, (unsigned long)boot, (unsigned long)ESP.getFreeHeap(),
       (unsigned long)ESP.getMinFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(),
       (unsigned long)millis(), die, (int)esp_reset_reason());
     emit(id, "result", fields);
@@ -147,11 +148,15 @@ static void dispatch(char *line) {
         job.packedIQ = op==IQ && cJSON_IsTrue(packing) && !(job.count & 1);
         const bool wide = op==IQ && !ring && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root,"wide"));
         const bool dualShot = op==IQ && !ring && job.packedIQ && job.rate==16 && job.count==dual::count;
-        if ((packing && !job.packedIQ) || (op==StreamIQ && (job.duration<100 || job.duration>8000 || job.rate || job.count)) ||
+        auto decimate=cJSON_GetObjectItemCaseSensitive(root,"decimate");
+        job.frameIQ=decimate && number("decimate")==10 && op==IQ && !ring &&
+                    !packing && job.rate==16 &&
+                    (job.count==frame::shortCount || job.count==frame::longCount);
+        if ((decimate && !job.frameIQ) || (packing && !job.packedIQ) || (op==StreamIQ && (job.duration<100 || job.duration>8000 || job.rate || job.count)) ||
             (ring && (job.duration<100 || job.duration>8000 || job.count>8192)) ||
             (wide ? job.mhz<1960 || job.mhz>2670 : job.mhz<2412 || job.mhz>2462 || (job.mhz-2412)%5) ||
             (op==IQ && ((job.rate!=16 && job.rate!=40 && job.rate!=80) ||
-            job.count<256 || (job.count>16380 && !dualShot)))) {
+            job.count<256 || (job.count>16380 && !dualShot && !job.frameIQ)))) {
           emit(id,"error","\"code\":\"invalid_iq\"");
           cJSON_Delete(root);
           return;

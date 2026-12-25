@@ -71,6 +71,8 @@ function draw(b,replay){
             meta.probes+" pointer checks · "+meta.stalls+" unchanged · "+b.count.toLocaleString()+" samples retained ("+
             (100*b.count/estimated).toFixed(4)+"% of nominal samples)");
     }else if(b.banks)put("ringInfo","Continuous window · verified bank boundary at pair "+b.banks.handoff);
+    else if(b.frame)put("ringInfo",b.count/1600+" ms · 10:1 narrowband · "+b.frame.visits+
+        " verified windows · "+(b.bits===14?"exact sums":"8-bit quantized"));
     else put("ringInfo","");
     const link=b.link||{};
     $("cloud").hidden=!link.points;
@@ -116,12 +118,24 @@ async function post(path,body){
 function status(text,error=false){
     put("state",text);$("state").className=error?"error":"";
 }
+function frameControls(){
+    const fixed=["16000","32000","28672"];
+    for(const option of $("count").options)if(fixed.includes(option.value))option.disabled=sim;
+    if(sim&&fixed.includes($("count").value))$("count").value="4096";
+    const preset=integrated&&!sim&&fixed.includes($("count").value);
+    if(preset){
+        $("rate").value="16";
+        $("bits").value=$("count").value==="32000"?"8":"10";
+    }
+    $("rate").disabled=$("bits").disabled=busy||preset;
+}
 function lock(value){
     busy=value;
     $("hunt").disabled=$("inspectCP").disabled=$("inspectSlow").disabled=value;
     $("analyze").disabled=$("sweep").disabled=$("enableDSP").disabled=value;
     for(const id of ["stream","streamDuration","armRing","durationMs","receive","generate","air","check","format","snr","offset","text"])$(id).disabled=value;
     for(const id of [...controls,"open","single"])$(id).disabled=value;
+    frameControls();
     $("run").disabled=value&&!running;
     put("run",running?"Stop":"Start");
 }
@@ -131,6 +145,7 @@ async function capture(loop){
     start=performance.now();frames=0;put("fps","—");
     const cfg=Object.fromEntries(controls.map(k=>[k,Number($(k).value)]));
     const radio=hardware&&!sim;
+    if(integrated&&!sim&&[16000,32000].includes(cfg.count))Object.assign(cfg,{decimate:10,rate:16});
     if(sim)Object.assign(cfg,{wave:$("format").value,snr:Number($("snr").value),offset:Number($("offset").value),text:$("text").value});
     status(radio?"Connecting to receiver…":"Generating test IQ…");
     try{
@@ -167,7 +182,7 @@ $("file").onchange=async()=>{
     if(!file||busy)return;
     lock(true);
     try{
-        if(file.size>245760)throw Error("Recording too large");
+        if(file.size>270336)throw Error("Recording too large");
         const b=await post("/replay",file);
         controls.forEach(k=>{$(k).value=b[k];});
         reset();draw(b,true);put("fps","—");status("Replay · one recorded burst");
@@ -180,12 +195,12 @@ fetch("/mode").then(r=>r.json()).then(mode=>{
     for(const id of ["nav","air","check","ringPanel"])$(id).hidden=!integrated;
     if(integrated){
         $("mhz").min=1960;$("mhz").max=2670;$("mhz").step=1;
+        $("count").add(new Option("10 ms · 1.6 MS/s · 14-bit sums","16000"));
+        $("count").add(new Option("20 ms · 1.6 MS/s · 8-bit compact","32000"));
         $("count").add(new Option("28672 · dual · 16 MS/s · 10 bit","28672"));
     }
     else if(hardware){$("mhz").min=1960;$("mhz").max=2670;}
-    $("count").addEventListener("change",()=>{
-        if($("count").value==="28672"){$("rate").value="16";$("bits").value="10";}
-    });
+    $("count").addEventListener("change",frameControls);
     put("mode",hardware?"USB · IQ RECEIVER":"SYNTHETIC DEMO");
     lock(false);
     if(!hardware)capture(false);
@@ -194,6 +209,7 @@ function workspace(id){
     if(busy||tx)return;
     disableDSP();
     sim=id==="generate";
+    frameControls();
     for(const k of ["generate","receive","air"])$(k).classList.toggle("chosen",k===id);
     $("instrument").hidden=id==="air";
     $("transmit").hidden=id!=="air";
@@ -850,8 +866,10 @@ async function inspectLTE(kind,file){
         else{
             parts.push("PSS "+r.nid2+" at "+r.time_us+" μs","Residual "+r.residual_hz+" Hz","PSS score "+r.pss_score);
             if(r.status==="candidate")parts.push(r.duplex+" · PCI candidate "+r.pci,"SSS score "+r.sss_score,
-                "SSS subframe "+r.sss_subframe,r.repeated?"Repeated at 5 ms":"Single observation");
+                "SSS subframe "+r.sss_subframe,r.sync_intervals_ms?.length?"Sync spacing "+r.sync_intervals_ms.join(" / ")+" ms":r.repeated?"Repeated at 5 ms":"Single observation");
             else parts.push("PSS only · no reliable PCI");
+            if(Number.isInteger(r.frame_start_1920k))parts.push("10 ms FDD frame at "+(r.frame_start_1920k/1.92).toFixed(1)+" μs");
+            if(r.normal_cp_scores)parts.push("Normal CP by ms · "+r.normal_cp_scores.join(" / "));
             if(r.sss_samples)parts.push("Partial SSS · "+r.sss_samples+"/128 samples");
             if(r.crs)parts.push("CRS "+r.crs.status+" · "+r.crs.symbols+" symbols · "+r.crs.score);
             if(r.pbch)parts.push(r.pbch.status==="crc_ok"?

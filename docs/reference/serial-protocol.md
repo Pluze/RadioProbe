@@ -316,7 +316,22 @@ arc, missing marker boundary or insufficient combined length. The low 20
 bits of an incrementing test counter trigger iq_counter. Other modes retain
 their original limits.
 
-Sample seq starts at zero. Each chunk echoes mhz, rate and count, and
+With iq_frame, request sdr.iq with rate=16, decimate=10 and no pair20
+field. Count is output pairs at 1.6 MS/s. For count=16000, each pair is
+two little-endian unsigned 16-bit sums of ten biased I and negative Q
+components. Subtract 5120 per lane and divide by 8192. For count=32000,
+each lane is one byte containing floor(sum / 40). Subtract 128 and divide
+by 128. Negate the second component in both modes. The 64,000 bytes
+arrive in 288-byte chunks with a shorter final chunk, zero-based seq,
+output pair offset and CRC32 per chunk. Each chunk repeats decimate,
+rate, count, mhz, visits (15 or 29), source (input pairs including the
+discarded tail, within 48 of visits times 11200) and worst (maximum
+processing cycles before a switch, below 111800). Reject inconsistent
+metadata, gaps, CRC failures and incomplete jobs. The worker checks
+cursor age, adjacent marker transitions and processing deadlines while
+the modem fills alternating banks. Failure invalidates the whole shot.
+
+For ordinary raw captures, sample seq starts at zero. Each chunk echoes mhz, rate and count, and
 includes offset in complex samples, iq in lowercase hexadecimal and crc
 as the unsigned decimal CRC32 (zlib) of the decoded chunk bytes. Each
 sample uses three little-endian bytes. Bits 0 to 9 are signed I and 10

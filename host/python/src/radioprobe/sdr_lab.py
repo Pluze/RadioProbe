@@ -87,7 +87,7 @@ class Lab(BaseHTTPRequestHandler):
         try:
             receiver = self.server.receiver
             size = int(self.headers.get("Content-Length",0))
-            if not 0<size<=(245760 if self.path in ("/lte","/replay") else 160000):
+            if not 0<size<=(270336 if self.path in ("/lte","/replay") else 160000):
                 raise ValueError("Invalid request length")
             self.connection.settimeout(3)
             raw = self.rfile.read(size)
@@ -130,7 +130,7 @@ class Lab(BaseHTTPRequestHandler):
                         raise ValueError("Rolling IQ requires unified firmware")
                     burst = transact(studio,"sdr.ring",args+[config["duration_ms"]])
                 elif studio:
-                    burst = transact(studio,"sdr.iq",args)
+                    burst = transact(studio,"sdr.iq",args+([10] if config.get("decimate")==10 else []))
                 else:
                     burst = receiver.capture(*args) if receiver else demo(*args)
             elif self.path=="/release":
