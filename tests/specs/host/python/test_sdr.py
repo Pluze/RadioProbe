@@ -503,6 +503,30 @@ class LTEDownlinkTests(TestCase):
             grid[0:2, np.arange(72)%3 != 1] = z[:96].reshape(2,48)
             grid[2:] = z[96:].reshape(2,72)
             self.assertEqual(decode(grid, 7), dict(status="crc_ok", ports=ports, rb=50, sfn=150))
+            if ports == 1:
+                from radioprobe.lte import inspect, _codes, _symbol
+                x = np.zeros(19200, complex)
+                bins = np.r_[-36:0, 1:37]
+                for i, row in enumerate(grid):
+                    spectrum = np.zeros(128, complex)
+                    spectrum[bins] = row
+                    t = 1000+138+137*i
+                    x[t:t+128] = np.fft.ifft(spectrum, norm="ortho")
+                primary, secondary = _codes(1)
+                x[10600:10728] = _symbol(primary)
+                x[10463:10591] = _symbol(secondary[168+2])
+                for slot, i in ((0,0),(0,4),(1,4),(2,0),(2,4),(10,0),(10,4),(11,0),(11,4),(12,0),(12,4)):
+                    k, ref = pilots(7, slot, i)
+                    spectrum = np.zeros(128, complex)
+                    spectrum[bins[k]] = ref
+                    t = 178+960*slot+137*i
+                    x[t:t+128] = np.fft.ifft(spectrum, norm="ortho")
+                hit = inspect(x)
+                self.assertFalse(hit["repeated"])
+                self.assertEqual(hit["verified_mib"]["start_1920k"], 168)
+                self.assertEqual(hit["verified_mib"]["pbch"]["sfn"], 150)
+                x[:3000] = 0
+                self.assertNotIn("verified_mib", inspect(x))
             grid[2:] = 0
             grid[:2, np.arange(72)%3 != 1] = 0
             self.assertEqual(decode(grid, 7)["status"], "unverified")
