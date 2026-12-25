@@ -46,6 +46,23 @@ def exercise(browser, origin, board):
     for width in (390, 940):
         page.set_viewport_size({"width": width, "height": 660})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.goto(origin+"/wifi")
+    rows = [dict(type="sample", seq=i, epoch=100+i, boot=1, arp_ms=-1,
+                 gateway_ms=-1, tcp_skipped=True) for i in (0,1,3)]
+    rows.append(dict(type="sample", seq=4, epoch=104, boot=1, arp_ms=2,
+                     host_ms=[-1,-1], tcp1_ms=10, tcp2_ms=12))
+    page.locator("#pathLog").set_input_files(dict(name="test.jsonl", mimeType="text/plain",
+        buffer="\n".join(map(json.dumps, rows)).encode()))
+    expect(page.locator("#pathStats")).to_contain_text("3 scheduled TCP skips")
+    expect(page.locator("#pathEvents tbody tr")).to_have_count(3)
+    expect(page.locator("#pathEvents tbody tr").first).to_contain_text("Host TCP failed")
+    expect(page.locator("#pathEvents tbody tr").last.locator("td").nth(2)).to_have_text("2")
+    page.goto(origin+"/play")
+    page.check("#enableDSP")
+    page.locator("#shotFile").set_input_files(dict(name="bad.iq10", mimeType="application/octet-stream",
+        buffer=b"IQ10broken"))
+    expect(page.locator("#shotResult")).to_contain_text("invalid size")
+    expect(page.locator("#shotSave")).to_be_disabled()
     page.close()
     assert not errors, errors
 

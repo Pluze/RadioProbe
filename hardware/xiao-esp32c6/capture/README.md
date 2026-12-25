@@ -144,3 +144,15 @@ Set the receive center at configure time with `-DRP_TRIAL_MHZ=2120`
 separately because the USB packet carries no frequency metadata.
 For LTE analysis use the signed negative-Q convention and pass the
 actual channel offset in Hz to radioprobe.lte.inspect with rate 16000000.
+
+### Reusing an installed trial
+
+After qualification, compile the primary with RP_IQ10_DIGEST set to the
+unquoted lowercase 64-digit ESP application image digest of that exact
+trial (the appended checksum of a verified hash-appended image, not
+the ELF digest or hash of the whole file). Set RP_IQ10_CENTER to the
+same integer MHz as RP_TRIAL_MHZ. Both are C++ compiler defines. The
+primary checks the installed digest, exact slots, valid running app0 and
+aborted trial before requesting one new OTA boot. Do not enable this on
+an untested bootloader. No partition migration or provisioning is done
+by the Web client. The Python package owns decoding in radioprobe.iq10.

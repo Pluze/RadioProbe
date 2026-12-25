@@ -21,6 +21,14 @@ def scene(rate=0):
 
 
 class SensingTests(unittest.TestCase):
+    def test_coverage_distribution(self):
+        rows = scene()
+        for row in rows[120:180]:
+            row.update(frames=0,sample_ms=None,rssi_dbm=None,rms=None)
+        result = analyze(rows)
+        self.assertEqual(result["coverage_by_sixth"],[60,60,0,60,60,60])
+        self.assertIsNone(result["breathing_bpm"])
+
     def test_rate_and_clock_wrap(self):
         for f in (.16, .25, .38):
             result = analyze(scene(f))

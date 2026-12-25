@@ -27,4 +27,8 @@ Movement can come from objects. Fans can imitate breathing. Never use this for h
 <small id="legend">Targets 1 and 2 are 1.1.1.1 and 8.8.8.8. Start offsets are relative to the first probe connection attempt. Both host starts and that attempt must fit within 900 ms.
 P50 and P95 use successful paired checks. A dash means no successful time. Silent means no ping reply. N/A means no ping measurement. Gateways may ignore ping even when TCP works. A TCP connection alone cannot confirm web access.</small>
 <div id="rows"></div></section>
+<section><h2>Network timeline</h2>
+<label>Open a local pathwatch log <input type="file" id="pathLog" accept=".jsonl"></label>
+<p id="pathStats" role="status">Read locally without contacting the probe. Only measured rounds count.</p>
+<div id="pathEvents"></div></section>
 </main></body></html>

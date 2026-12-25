@@ -191,7 +191,7 @@ $("file").onchange=async()=>{
 };
 lock(true);
 fetch("/mode").then(r=>r.json()).then(mode=>{
-    hardware=mode.hardware;integrated=mode.integrated;
+    hardware=mode.hardware;integrated=mode.integrated; $("shotCapture").disabled=!integrated;
     for(const id of ["nav","air","check","ringPanel"])$(id).hidden=!integrated;
     if(integrated){
         $("mhz").min=1960;$("mhz").max=2670;$("mhz").step=1;
@@ -885,4 +885,39 @@ $("lteImport").onclick=()=>$("lteFile").click();
 $("lteFile").onchange=()=>{
     const f=$("lteFile").files[0];$("lteFile").value="";
     if(f)inspectLTE("file",f);
+};
+
+let shotData;
+async function inspectShot(file){
+    const live=!file;
+    if(live && (!integrated || running || busy))return put("shotResult","Use an idle Studio board.");
+    shotData=null;
+    $("shotSave").disabled=$("shotCapture").disabled=$("shotFile").disabled=true;
+    try {
+        const offset=numberField("shotOffset")*1000;
+        if(!Number.isFinite(offset)||Math.abs(offset)>7450000)throw Error("Invalid offset");
+        if(file && file.size>401000)throw Error("IQ10 file too large");
+        put("shotResult",live?"Waiting for capture and primary recovery…":"Checking CRC and synchronization…");
+        const response=await fetch(live?"/iq10":"/iq10-file",{method:"POST",
+            headers:{"X-Offset-Hz":String(offset)},body:file||"one-shot",signal:AbortSignal.timeout(30000)});
+        const b=await response.json();
+        if(!response.ok)throw Error(b.error||"Request failed");
+        const h=b.lte, mib=h.verified_mib?.pbch||h.pbch;
+        const items=[live?b.mhz+" MHz · primary restored":"File replay",
+            b.count+" pairs · CRC passed",h.status.replaceAll("_"," ")];
+        if(h.pci!=null)items.push(h.duplex+" · PCI "+h.pci,h.repeated?"Repeated sync":"Single sync peak");
+        if(mib?.status==="crc_ok")items.push("Broadcast CRC passed · SFN "+mib.sfn+" · "+mib.rb+" RB · "+mib.ports+" ports");
+        if(h.verified_mib)items.push("Frame boundary "+(h.verified_mib.start_1920k/1920).toFixed(3)+" ms");
+        put("shotResult",items.join(" · "));
+        shotData=file||new Blob([Uint8Array.from(atob(b.archive),c=>c.charCodeAt(0))]);
+        $("shotSave").disabled=false;
+    } catch(e){put("shotResult",e.message);}
+    finally{$("shotCapture").disabled=!integrated;$("shotFile").disabled=false;}
+}
+$("shotCapture").onclick=()=>inspectShot(null);
+$("shotFile").onchange=e=>{const file=e.target.files[0];if(file)inspectShot(file);e.target.value="";};
+$("shotSave").onclick=()=>{
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(shotData);a.download="capture.iq10";a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };

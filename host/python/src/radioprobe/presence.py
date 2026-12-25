@@ -176,6 +176,12 @@ class History:
                           ORDER BY at DESC,e.rowid DESC LIMIT 40""")
             changes = rows("SELECT * FROM events WHERE id=? ORDER BY at DESC LIMIT 20", key)
             levels = rows("SELECT minute,total/n AS rssi FROM levels WHERE id=? ORDER BY minute", key)
+            # Only compare adjacent minute buckets. A long absence cannot
+            # establish a sudden signal change.
+            steps = [abs(b["rssi"]-a["rssi"]) for a,b in zip(levels,levels[1:])
+                     if b["minute"]==a["minute"]+1]
+            stability = dict(adjacent_minutes=len(steps),
+                             median_step_db=round(median(steps),1) if steps else None)
             counts = rows("""SELECT at/60 AS minute,max(seen) AS peak FROM scans WHERE at>=?
                           GROUP BY at/60 ORDER BY minute""", now-3600)
             scans = rows("SELECT at,dropped FROM scans WHERE at>=? AND at<=? ORDER BY at", now-3600, now)
@@ -188,7 +194,7 @@ class History:
             today = date.today()
             analysis = patterns.profiles(db,today-timedelta(days=6),today+timedelta(days=1),key) if selected else []
             return dict(analysis=analysis,live=live, recent=recent, history=history[:50], more=len(history)>50,
-                        selected=selected, changes=changes, events=events, levels=levels,
+                        selected=selected, changes=changes, events=events, levels=levels, stability=stability,
                         counts=counts, sampling=sampling, wifi=wifi, survey=survey, total=total, now=now)
 
 

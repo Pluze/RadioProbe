@@ -16,6 +16,17 @@ def packet(body):
 
 
 class ShotTest(unittest.TestCase):
+    def test_busy_trial_never_retries(self):
+        from unittest.mock import Mock
+        from radioprobe.iq10 import capture
+        board = Mock()
+        board.send.return_value = 1
+        board.receive.return_value = dict(type="error", id=1)
+        with self.assertRaises(ValueError):
+            capture(board, dict(boot=123))
+        board.send.assert_called_once_with("sdr.trial", boot=123, confirm="one-shot")
+        board.stream.write.assert_not_called()
+
     def test_phase_slip(self):
         import numpy as np
         tone = 5000000
@@ -47,6 +58,18 @@ class ShotTest(unittest.TestCase):
                 body.extend(group.to_bytes(20, "little"))
             pos += n
         self.assertEqual(module.decode(packet(body)), expected)
+        from unittest.mock import Mock, patch
+        from radioprobe.iq10 import capture
+        board = Mock()
+        board.send.side_effect = [1, 2]
+        board.receive.side_effect = [dict(type="result", id=1, restarting=True, mhz=2120),
+            dict(type="result", id=2, boot=4, elf_sha256="same")]
+        data = b"boot logs\n"+packet(body)+b"reset"
+        board.stream.read.side_effect = [data[i:i+8192] for i in range(0,len(data),8192)]
+        with patch("time.sleep"):
+            raw, center = capture(board, dict(boot=3, elf_sha256="same"))
+        self.assertEqual((raw, center), (packet(body), 2120))
+        self.assertEqual(board.stream.open.call_count, 2)
         frozen = body.copy()
         frozen[24:40024] = bytes(40000)
         with self.assertRaises(ValueError):

@@ -87,6 +87,8 @@ def analyze(rows):
                   max_gap_ms=round(float(max(np.diff([0, *times, elapsed/1000])))*1000),
                   motion="unknown", motion_intervals=None, breathing_bpm=None,
                   reason="insufficient_coverage")
+    edges = np.linspace(0, elapsed/1000, 7)
+    result["coverage_by_sixth"] = np.histogram(times, bins=edges)[0].tolist()
     if len(times) < 324 or times[0] > .6 or elapsed/1000-times[-1] > .6:
         return result
     if np.max(np.diff(times)) > .8 or np.min(np.diff(times)) <= 0 or elapsed > 78000:
