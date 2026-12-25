@@ -105,9 +105,22 @@ void worker(void *) {
       failed = error != nullptr;
     } else if (job.operation == WifiSurvey || job.operation == WifiList) {
       const bool named = job.operation == WifiList;
-      int count = WiFi.mode(WIFI_STA) ? WiFi.scanNetworks(false, false, true, 120) : -1;
-      if (count < 0) error = "scan_failed";
-      failed = count < 0;
+      // After controller handoff a first scan can fail before STA settles.
+      // Never retry an empty successful survey or reuse stale scan rows.
+      int count = -1;
+      for (unsigned attempt=0; attempt<2 && cancelled!=job.id; ++attempt) {
+        if (WiFi.mode(WIFI_STA)) {
+          delay(60);
+          if (cancelled==job.id) break;
+          count=WiFi.scanNetworks(false, false, true, 120);
+        }
+        if (count>=0 || attempt || cancelled==job.id) break;
+        WiFi.scanDelete();
+        if (!WiFi.mode(WIFI_OFF)) { error="wifi_release"; break; }
+        delay(120);
+      }
+      if (count<0 && !error && cancelled!=job.id) error="scan_failed";
+      failed = error!=nullptr;
       for (int i = 0; i < count && cancelled != job.id; ++i) {
         char fields[220];
         snprintf(fields, sizeof(fields), "\"seq\":%d,\"channel\":%d,\"rssi_dbm\":%d,\"t_ms\":%lu",

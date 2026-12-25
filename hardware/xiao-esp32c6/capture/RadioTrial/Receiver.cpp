@@ -1,3 +1,6 @@
+#ifdef RP_TAKEOVER
+extern "C" void ic_disable_rx();
+#endif
 // Trial image only. The callback must return before the watchdog expires.
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
@@ -35,6 +38,12 @@ bool receive(unsigned mhz,bool (*capture)()){
     set_rxclk_en(1);
     rom_chip_i2c_writeReg(0x62,1,16,(old&~8u)|(divide?8u:0u));
     vTaskDelay(pdMS_TO_TICKS(4)+1);
+#ifdef RP_TAKEOVER
+    // Stop MAC reception before reclaiming driver buffers. The ADC is separate.
+    ic_disable_rx();
+    vTaskDelay(pdMS_TO_TICKS(4)+1);
+    if(!(*reinterpret_cast<volatile unsigned*>(0x600a4080)&(1u<<31)))
+#endif
     ok=capture();
     rom_chip_i2c_writeReg(0x62,1,16,old);
     phy_set_freq(2412,0);
@@ -43,4 +52,9 @@ bool receive(unsigned mhz,bool (*capture)()){
   if(started && esp_wifi_stop()!=ESP_OK) ok=false;
   return esp_wifi_deinit()==ESP_OK && ok;
 }
+}
+
+// Stable name for the IDF footprint target. No automatic radio startup.
+extern "C" bool rp_receiver(unsigned mhz,bool (*capture)()){
+  return raw10::receive(mhz,capture);
 }

@@ -6,6 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SPECS = ROOT / "tests/specs"
 CONTRACTS = {
+    "hardware/test_shot.py": ("iq10", "headless"),
     "hardware/test_image.py": ("usb-update", "headless"),
     "hardware/request_line.cpp": ("framing", "native"),
     "host/test_parity.py": ("interoperability", "headless"),

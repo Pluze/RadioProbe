@@ -1,22 +1,37 @@
 #pragma once
+#if defined(ESP_PLATFORM)
+#define RP_WINDOW_INLINE inline __attribute__((always_inline))
+#else
+#define RP_WINDOW_INLINE inline
+#endif
 namespace raw10 {
 using U=unsigned;
 static_assert(sizeof(U)==4);
-constexpr U bank=32768, ring=16384, pairs=160000, interval=16008;
+constexpr U bank=32768, ring=16384, interval=16008;
+// Keep the full frame as an offline target. The native receiver reserves
+// space for initialized data and BSS in addition to code.
+#if !defined(RP_TAKEOVER) && (defined(ESP_PLATFORM) || defined(RP_NATIVE_LAYOUT))
+constexpr U rounds=9, codeWords=80*1024/4, protectedWords=24*1024/4;
+#else
+constexpr U rounds=10, codeWords=48*1024/4, protectedWords=20*1024/4;
+#endif
+constexpr U pairs=rounds*16000, packedVisits=rounds-2;
 constexpr U groups=2013, local=ring/5;
 static_assert(groups*8 >= interval+94);
-constexpr U codeWords=48*1024/4, protectedWords=20*1024/4;
-constexpr U outerGroups=4*groups-local, firstCapacity=(bank-codeWords)/5;
-static_assert(2*outerGroups <= firstCapacity+(bank-protectedWords)/5);
-static_assert(interval*10-47 >= pairs);
+
+constexpr U outerGroups=((packedVisits+1)/2)*groups-local;
+constexpr U firstCapacity=(bank-codeWords)/5;
+static_assert(firstCapacity<=outerGroups);
+static_assert(packedVisits*groups-2*local <= firstCapacity+(bank-protectedWords)/5);
+static_assert(interval*rounds-47 >= pairs);
 
 // Only the inactive bank and the two outside regions may be accessed.
-constexpr U beforeBoundary(U src,U g) {
+RP_WINDOW_INLINE constexpr U beforeBoundary(U src,U g) {
   if(g<local) return local-g;
   if(src==1 && g-local<firstCapacity) return firstCapacity-(g-local);
-  return 4*groups-g;
+  return ((packedVisits+2-src)/2)*groups-g;
 }
-constexpr U block(U k,U group) {
+RP_WINDOW_INLINE constexpr U block(U k,U group) {
   U src=1+k%2,g=k/2*groups+group;
   if(g<local) return src*bank+ring+g*5;
   // Both outer regions are always CPU owned. Spill only whole groups.
@@ -24,7 +39,7 @@ constexpr U block(U k,U group) {
   if(outer<firstCapacity) return codeWords+outer*5;
   return 3*bank+(outer-firstCapacity)*5;
 }
-inline void pack(U *__restrict d,const U *__restrict s,U groups) {
+RP_WINDOW_INLINE void pack(U *__restrict d,const U *__restrict s,U groups) {
   while(groups--){
     U a=s[0]&0xfffff,b=s[1]&0xfffff,c=s[2]&0xfffff,e=s[3]&0xfffff;
     U f=s[4]&0xfffff,g=s[5]&0xfffff,h=s[6]&0xfffff,i=s[7]&0xfffff;
@@ -36,22 +51,22 @@ inline void pack(U *__restrict d,const U *__restrict s,U groups) {
 }
 
 struct Window {
-  U starts[10],lengths[10],visits=0,total=0;
+  U starts[rounds],lengths[rounds],visits=0,total=0;
   bool failed=false;
   // first and end are independently measured circular marker edges.
   // Owner zero means stopped. The last two visits stay in their ADC rings.
-  bool accept(U *ram,U first,U end,U owner,U cycles) {
+  RP_WINDOW_INLINE bool accept(U *ram,U first,U end,U owner,U cycles) {
     if(failed) return false;
     // A rejected handoff invalidates the whole shot. Never splice a retry.
     failed=true;
     if(!ram) return false;
     U k=visits,src=1+k%2;
-    if(k>=10 || first!=total%ring || end>=ring ||
-       owner!=(k==9?0:3-src) || cycles<150000 || cycles>=163840) return false;
+    if(k>=rounds || first!=total%ring || end>=ring ||
+       owner!=(k+1==rounds?0:3-src) || cycles<150000 || cycles>=163840) return false;
     U n=(end-first)&(ring-1),target=(k+1)*interval;
     if(total+n+47<target || total+n>target+47 || n>groups*8) return false;
     starts[k]=first; lengths[k]=n;
-    if(k<8) {
+    if(k<packedVisits) {
       U *p=ram+src*bank;
       for(U t=0;t<n;) {
         U at=(first+t)%ring,g=t/8;
@@ -74,6 +89,7 @@ struct Window {
     total+=n; ++visits; failed=false;
     return true;
   }
-  bool ready() const {return !failed && visits==10 && total>=pairs;}
+  bool ready() const {return !failed && visits==rounds && total>=pairs;}
 };
 }
+#undef RP_WINDOW_INLINE

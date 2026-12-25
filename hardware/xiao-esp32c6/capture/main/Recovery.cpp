@@ -10,6 +10,9 @@
 #error Receiver requires bootloader rollback
 #endif
 
+#ifdef RP_TAKEOVER
+extern bool request_frame();
+#endif
 namespace {
 RTC_NOINIT_ATTR raw10::Ticket ticket;
 struct Trial {
@@ -62,5 +65,11 @@ extern "C" void app_main(){
     trial.returnToPrimary(false);
     return;
   }
+#ifdef RP_TAKEOVER
+  ticket.magic=ticket.inverse=0;
+  request_frame();
+  trial.returnToPrimary(false);
+#else
   raw10::once(ticket,trial);
+#endif
 }

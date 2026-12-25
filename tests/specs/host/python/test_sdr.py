@@ -427,6 +427,16 @@ class LTEDownlinkTests(TestCase):
             self.assertAlmostEqual(r["residual_hz"],-12800,delta=100)
             self.assertFalse(r["repeated"])
 
+    def test_full_rate_frame(self):
+        from scipy.signal import resample_poly
+        from radioprobe.lte import inspect, example
+        x = resample_poly(np.pad(example(), (0, 7680)), 25, 3)
+        self.assertEqual(len(x), 160000)
+        hit = inspect(x, 16000000)
+        self.assertEqual((hit["pci"], hit["repeated"]), (137, True))
+        with self.assertRaises(ValueError):
+            inspect(np.pad(x, (0, 1)), 16000000)
+
     def test_both_halves_and_rejections(self):
         from radioprobe.lte import inspect, example
         x = example()

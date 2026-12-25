@@ -94,7 +94,7 @@ def inspect(iq, sample_rate=FS, offset_hz=0):
     if not np.isfinite(offset_hz) or abs(offset_hz)+550000 > sample_rate/2:
         raise ValueError("Channel outside the sampled band")
     x = np.asarray(iq, dtype=np.complex128)
-    if x.ndim != 1 or not 128 <= len(x) <= (32000 if sample_rate==1600000 else 28672 if sample_rate==16000000 else 20000) or not np.all(np.isfinite(x)):
+    if x.ndim != 1 or not 128 <= len(x) <= (32000 if sample_rate==1600000 else 160000 if sample_rate==16000000 else 20000) or not np.all(np.isfinite(x)):
         raise ValueError("Invalid sample count or nonfinite IQ")
     x = x - x.mean()
     if offset_hz:
