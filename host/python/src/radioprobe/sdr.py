@@ -99,13 +99,14 @@ def burst_quality(iq, bits, rate, ac, amplitude):
 @dataclass
 class Burst:
     mhz: int
-    rate: int
+    rate: float
     bits: int
     iq: np.ndarray
     source: str
     timestamp: str
     ring: dict | None = None
     banks: dict | None = None
+    frame: dict | None = None
 
     def spectrum(self):
         n = len(self.iq)
@@ -120,7 +121,7 @@ class Burst:
         peak = int(np.argmax(db))
         # Peak pooling for display only. Keep full precision IQ for export.
         bins = np.maximum.reduceat(db, np.arange(0, n, (n + 1023)//1024))
-        return dict(ring=self.ring, banks=self.banks, mhz=self.mhz, rate=self.rate, bits=self.bits, count=n,
+        return dict(frame=self.frame, ring=self.ring, banks=self.banks, mhz=self.mhz, rate=self.rate, bits=self.bits, count=n,
                     timestamp=self.timestamp, source=self.source, quality=quality,
                     peak=self.mhz + (peak-n//2)*self.rate/n if db[peak] > -140 else None,
                     level=round(float(db[peak]), 2), floor=round(float(np.median(db)), 2),
@@ -129,10 +130,12 @@ class Burst:
 
     def archive(self):
         meta = {"global": {"core:datatype": "cf32_le", "core:version": "1.0.0",
-                           "core:sample_rate": self.rate*1000000,
+                           "core:sample_rate": int(self.rate*1000000),
                            "core:recorder": f"RadioProbe {self.source} {self.bits}bit"},
                 "captures": [{"core:sample_start": 0, "core:frequency": self.mhz*1000000,
                               "core:datetime": self.timestamp}], "annotations": []}
+        if self.frame:
+            meta["global"]["core:description"] = "Frame IQ " + json.dumps(self.frame)
         if self.banks:
             meta["global"]["core:description"] = "Dual IQ " + json.dumps(self.banks)
         if self.ring:
@@ -149,13 +152,13 @@ class Burst:
 
 def replay(raw):
     """Read only RadioProbe's own bounded, uncompressed SigMF subset."""
-    if len(raw) > 245760:
+    if len(raw) > 270336:
         raise ValueError("Archive too large")
     with tarfile.open(fileobj=BytesIO(raw), mode="r:") as tar:
         files = {}
         for entry in tar:
             if (not entry.isfile() or entry.name not in ("burst/burst.sigmf-meta", "burst/burst.sigmf-data")
-                    or entry.name in files or not 0 < entry.size <= DUAL*8):
+                    or entry.name in files or not 0 < entry.size <= 32000*8):
                 raise ValueError("Unexpected archive entry")
             files[entry.name] = tar.extractfile(entry).read()
     if set(files) != {"burst/burst.sigmf-meta", "burst/burst.sigmf-data"}:
@@ -163,14 +166,23 @@ def replay(raw):
     meta = json.loads(files["burst/burst.sigmf-meta"])
     info = meta["global"]
     capture, = meta["captures"]
-    label = re.fullmatch(r"RadioProbe (C6SDR|Synthetic|RadioProbe) (8|10)bit", info["core:recorder"])
+    label = re.fullmatch(r"RadioProbe (C6SDR|Synthetic|RadioProbe) (8|10|14)bit", info["core:recorder"])
     if not label or info["core:datatype"] != "cf32_le" or capture["core:sample_start"] != 0:
         raise ValueError("Unsupported recording")
     rate, r = divmod(info["core:sample_rate"], 1000000)
     mhz, f = divmod(capture["core:frequency"], 1000000)
     bits = int(label[2])
     iq = np.frombuffer(files["burst/burst.sigmf-data"], dtype="<c8")
-    settings(mhz, rate, len(iq), bits, wide=label[1]!="Synthetic", integrated=label[1]=="RadioProbe")
+    frame = None
+    note = info.get("core:description","")
+    if info["core:sample_rate"]==1600000:
+        if (label[1]!="RadioProbe" or not isinstance(note,str) or not note.startswith("Frame IQ ")
+                or (len(iq),bits) not in ((16000,14),(32000,8)) or not 1960<=mhz<=2670):
+            raise ValueError("Invalid frame metadata")
+        frame = frame_stats(json.loads(note[9:]),len(iq))
+        rate,r = 1.6,0
+    else:
+        settings(mhz, rate, len(iq), bits, wide=label[1]!="Synthetic", integrated=label[1]=="RadioProbe")
     if (r or f or not np.isfinite(iq).all() or np.max(np.abs(iq.real)) > 1
             or np.max(np.abs(iq.imag)) > 1):
         raise ValueError("Invalid recording")
@@ -187,7 +199,7 @@ def replay(raw):
         if not isinstance(note,str) or not note.startswith("Dual IQ "):
             raise ValueError("Missing bank boundary")
         banks = bank_stats(json.loads(note[8:]))
-    return Burst(mhz, rate, bits, iq, label[1], stamp, ring, banks)
+    return Burst(mhz, rate, bits, iq, label[1], stamp, ring, banks, frame)
 
 
 def utc():
@@ -414,3 +426,47 @@ def integrated_stream(board, mhz, duration_ms):
                 irregular=int(np.sum(abs(delta-250)>25)),saturated=int(np.sum(delta>=410)),
                 regular_count=int(regular.sum()), longest_regular=int(max(spans, default=0)),
                 rows=samples.tolist())
+
+
+def frame_stats(row, count):
+    visits = (count*10+48+11199)//11200
+    fields = {k: row.get(k) for k in ("visits", "source", "worst")}
+    if (any(type(v) is not int for v in fields.values()) or
+            fields["visits"] != visits or abs(fields["source"]-visits*11200)>48 or
+            not 0 < fields["worst"] < 111800):
+        raise ValueError("Invalid frame rotation")
+    return fields
+
+
+def frame_capture(board, mhz, count=32000):
+    """Capture non-overlapping ten-input sums, optionally requantized."""
+    if type(count) is not int or count not in (16000,32000) or type(mhz) is not int or not 1960<=mhz<=2670:
+        raise ValueError("Invalid frame capture")
+    width = 64000//count
+    data = bytearray()
+    stamp = utc()
+    stats = None
+    complete = False
+    params = dict(mhz=mhz,rate=16,count=count,decimate=10)
+    for row in board.run("sdr.iq",wide=True,**params):
+        if row["type"]=="done":
+            complete = row["status"]=="complete"
+        if row["type"]!="sample":
+            continue
+        current = frame_stats(row,count)
+        part = bytes.fromhex(row["iq"])
+        expected = dict(params,seq=len(data)//288,offset=len(data)//width,crc=zlib.crc32(part))
+        if (complete or (stats and stats!=current) or len(data)>=64000 or
+                len(part)!=min(288,64000-len(data)) or
+                any(type(row.get(k)) is not int or row[k]!=v for k,v in expected.items())):
+            raise ValueError("Invalid frame IQ chunk")
+        stats = current
+        data.extend(part)
+    if not complete or len(data)!=64000:
+        raise ValueError("Incomplete frame")
+    lanes = np.frombuffer(data,"<u2" if width==4 else "u1").astype(np.float32)
+    if width==4 and lanes.max()>10230:
+        raise ValueError("Invalid frame sum")
+    lanes = (lanes-5120)/8192 if width==4 else (lanes-128)/128
+    return Burst(mhz,1.6,14 if width==4 else 8,lanes[::2]-1j*lanes[1::2],
+                 "RadioProbe",stamp,frame=stats)

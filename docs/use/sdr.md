@@ -275,3 +275,40 @@ samples. The saved SigMF description preserves the bank boundary. The
 Single-bank captures still support up to 16,380 pairs. Neither length
 guarantees a 5 ms LTE repetition. Sample rate cannot establish RF passband
 coverage. Never concatenate disconnected captures to check repetition.
+
+## Capture a narrowband LTE frame
+
+In integrated Studio select **20 ms** under **IQ samples**, tune the center
+directly to the carrier and use **Single burst**. Run LTE analysis on the
+burst with zero offset. A 20 ms window leaves room for an entire 10 ms
+frame even with unknown starting phase. Studio reports a candidate start
+only after matching the same FDD cell at compatible half-frame positions.
+The ten normal cyclic prefix scores compare each millisecond with its
+expected OFDM repetition. Weak scores can reflect filtering, noise or
+timing errors. They cannot certify every ADC sample.
+
+Both presets integrate consecutive groups of ten 16 MS/s inputs. The
+output is 1.6 MS/s. The 10 ms preset preserves exact sums and the 20 ms
+preset quantizes them to eight bits per component. The boxcar filter has
+limited alias rejection. Neither mode preserves the original wideband
+waveform. SigMF replay preserves the delivered samples exactly.
+
+With an idle, connected Device named board and a center in MHz:
+
+```python
+from radioprobe.sdr import frame_capture
+from radioprobe.lte import inspect
+
+burst = frame_capture(board, center_mhz, 32000)
+result = inspect(burst.iq, 1600000)
+if "frame_start_1600k" in result:
+    start = result["frame_start_1600k"]
+    frame = burst.iq[start:start + 16000]
+```
+
+The nearest output sample introduces up to half a sample of rounding.
+Do not join successive bursts. Raw 10+10 bit capture at 16 MS/s needs
+40 MB/s sustained or 400,000 bytes for just 10 ms, before overhead.
+The two banks hide processing latency only. Once the 64,000-byte output
+fills, capture stops before USB transfer. Active BLE sensor jobs block
+acquisition. BLE scans and SDR run sequentially.

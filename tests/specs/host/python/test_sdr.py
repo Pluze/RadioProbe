@@ -525,3 +525,52 @@ class DualCaptureTests(TestCase):
         for rate, bits in ((40,10),(16,8)):
             with self.assertRaises(ValueError):
                 unified_capture(board,2150,rate,DUAL,bits,pair20=True,wide=True)
+
+
+class FrameTest(TestCase):
+    def test_frame(self):
+        from radioprobe.sdr import frame_capture
+        class Board:
+            change = {}
+            def run(self, command, *, wide, **params):
+                count = params["count"]
+                visits = 15 if count==16000 else 29
+                width = 64000//count
+                payload = np.arange(64000//(width//2),dtype="u4")
+                raw = (payload%200).astype("<u2" if width==4 else "u1").tobytes()
+                for at in range(0,len(raw),288):
+                    data = raw[at:at+288]
+                    row = dict(params,type="sample",seq=at//288,offset=at//width,
+                               visits=visits,source=visits*11200+3,worst=98000,
+                               iq=data.hex(),crc=zlib.crc32(data))
+                    if at==288:
+                        row.update(self.change)
+                    yield row
+                yield dict(type="done",status="complete")
+        board = Board()
+        for count in (16000,32000):
+            b = frame_capture(board,2115,count)
+            copy = replay(b.archive())
+            self.assertEqual(copy.frame,b.frame)
+            self.assertEqual(copy.rate,1.6)
+            np.testing.assert_array_equal(copy.iq,b.iq)
+        for key,value in dict(offset=0,seq=10,visits=3,source=324899,worst=111800,crc=-1).items():
+            board.change = {key:value}
+            with self.assertRaises(ValueError):
+                frame_capture(board,2115)
+
+    def test_full_frame(self):
+        from radioprobe.lte import _codes, _symbol, inspect
+        from scipy.signal import resample_poly
+        x = np.zeros(38400,complex)
+        p,s = _codes(1)
+        for pos in (2752,21952):
+            x[pos-137:pos-9] = _symbol(s[13])
+            x[pos:pos+128] = _symbol(p)
+        data = resample_poly(x,5,6)
+        self.assertNotIn("frame_start_1920k",inspect(data[:16000],1600000))
+        result = inspect(data,1600000)
+        self.assertEqual(result["sync_intervals_ms"],[10])
+        self.assertEqual(result["frame_start_1920k"],1920)
+        self.assertEqual(result["frame_start_1600k"],1600)
+        self.assertEqual(len(result["normal_cp_scores"]),10)

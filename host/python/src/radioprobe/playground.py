@@ -68,7 +68,7 @@ def simulate(mhz,rate,count,bits,wave,snr,offset,text):
 
 def transact(studio, operation, options):
     from . import Device
-    from .sdr import DUAL, integrated_stream, unified_capture
+    from .sdr import DUAL, frame_capture, integrated_stream, unified_capture
     with studio.lock:
         if studio.monitor.active or studio.status=="running" or studio.radio:
             raise ValueError("USB in use. Stop the active monitor or experiment first.")
@@ -84,6 +84,10 @@ def transact(studio, operation, options):
             elif operation=="sdr.ring":
                 result = unified_capture(board,*options,freeze_event=studio.cancel_radio,
                                          pair20=info.get("iq_pair20") is True)
+            elif operation=="sdr.iq" and len(options)==5:
+                if info.get("iq_frame") is not True or options[1]!=16 or options[4]!=10:
+                    raise ValueError("Frame capture unavailable")
+                result = frame_capture(board,options[0],options[2])
             elif operation=="sdr.iq":
                 if options[2]==DUAL and info.get("iq_dual") is not True:
                     raise ValueError("Firmware lacks a reserved dual capture window")

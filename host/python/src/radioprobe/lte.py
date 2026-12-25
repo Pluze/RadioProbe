@@ -89,17 +89,18 @@ def _secondary(x, pos, n2, hz):
 
 def inspect(iq, sample_rate=FS, offset_hz=0):
     """offset_hz is a known channel offset in the original recording."""
-    if sample_rate not in (FS, 16000000, 40000000, 80000000):
+    if sample_rate not in (FS, 1600000, 16000000, 40000000, 80000000):
         raise ValueError("Unsupported LTE input rate")
     if not np.isfinite(offset_hz) or abs(offset_hz)+550000 > sample_rate/2:
         raise ValueError("Channel outside the sampled band")
     x = np.asarray(iq, dtype=np.complex128)
-    if x.ndim != 1 or not 128 <= len(x) <= (28672 if sample_rate==16000000 else 20000) or not np.all(np.isfinite(x)):
+    if x.ndim != 1 or not 128 <= len(x) <= (32000 if sample_rate==1600000 else 28672 if sample_rate==16000000 else 20000) or not np.all(np.isfinite(x)):
         raise ValueError("Invalid sample count or nonfinite IQ")
     x = x - x.mean()
     if offset_hz:
         x *= np.exp(-2j*np.pi*offset_hz*np.arange(len(x))/sample_rate)
     if sample_rate != FS:
+        sample_rate = int(sample_rate)
         g = gcd(FS, sample_rate)
         x = resample_poly(x, FS//g, sample_rate//g)
     if len(x) < N:
@@ -118,7 +119,10 @@ def inspect(iq, sample_rate=FS, offset_hz=0):
             wave = ref*np.exp(2j*np.pi*coarse*t/FS)
             score = np.abs(fftconvolve(x, wave[::-1].conj(), mode="valid"))/norm
             # Keep both half-frame opportunities even if the strongest lacks SSS.
-            for _ in range(3):
+            # Suppress nearby correlation sidelobes before searching for
+            # the other half-frames in a long capture.
+            radius = 40 if len(x)>19200 else 5
+            for _ in range(5 if len(x)>19200 else 3):
                 pos = int(score.argmax())
                 if score[pos] < .58:
                     break
@@ -128,7 +132,7 @@ def inspect(iq, sample_rate=FS, offset_hz=0):
                 strength = abs(np.sum(v*np.exp(-2j*np.pi*delta*t/FS)))/norm[pos]
                 if strength >= .70 and abs(hz) <= 33750:
                     peaks.append((float(strength),pos,n2,hz))
-                score[max(0,pos-5):pos+6] = 0
+                score[max(0,pos-radius):pos+radius+1] = 0
     if not peaks:
         return dict(status="no_sync")
     hits = []
@@ -152,6 +156,30 @@ def inspect(iq, sample_rate=FS, offset_hz=0):
     repeat = any(h["pci"]==best["pci"] and h["duplex"]==best["duplex"]
                  and abs(abs(h["sample"]-best["sample"])-9600)<=2
                  and h["sss_subframe"]!=best["sss_subframe"] for h in cells[1:])
+    if best["duplex"]=="FDD" and len(x)>=19200:
+        matches = [h for h in cells if h["pci"]==best["pci"] and h["duplex"]=="FDD"]
+        intervals = []
+        for h in matches:
+            delta = abs(h["sample"]-best["sample"])
+            periods = round(delta/9600)
+            opposite = h["sss_subframe"]!=best["sss_subframe"]
+            if periods and abs(delta-9600*periods)<=2 and opposite==bool(periods%2):
+                intervals.append(5*periods)
+        best["sync_intervals_ms"] = sorted(set(intervals))
+        start = (best["sample"]-832-best["sss_subframe"]*1920)%19200
+        if intervals and start+19200 <= len(x):
+            best["frame_start_1920k"] = start
+            # Normal CP, 20 slots of 960 samples. Score each millisecond
+            # independently so a strong first slot cannot mask a weak tail.
+            pairs = np.concatenate([np.arange(10 if i==0 else 9)+137*i+(i>0)
+                                    for i in range(7)])
+            indices = start+np.arange(20)[:,None]*960+pairs
+            a,b = (x[indices+k].reshape(10,-1) for k in (0,128))
+            corr = abs((a.conj()*b).sum(axis=1))
+            power = np.linalg.norm(a,axis=1)*np.linalg.norm(b,axis=1)
+            best["normal_cp_scores"] = np.round(corr/np.maximum(power,1e-12),3).tolist()
+            if sample_rate==1600000:
+                best["frame_start_1600k"] = round(start*5/6)
     return dict(status="candidate", repeated=repeat, **best)
 
 
