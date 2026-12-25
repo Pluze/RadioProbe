@@ -27,11 +27,15 @@ static bool transfer(){
   asm volatile("mv sp,%0\n tail shot"::"r"(top):"memory");
   __builtin_unreachable();
 }
+#ifndef RP_TRIAL_MHZ
+#define RP_TRIAL_MHZ 2115
+#endif
+static_assert(RP_TRIAL_MHZ>=1960 && RP_TRIAL_MHZ<=2670);
 bool request_frame(){
   for(int i=0;i<300;i++){
     uint8_t key[4];
     if(usb_serial_jtag_ll_read_rxfifo(key,4)==4 && key[0]=='I' && key[1]=='Q' &&
-       key[2]=='1' && key[3]=='0') return rp_receiver(2115,transfer);
+       key[2]=='1' && key[3]=='0') return rp_receiver(RP_TRIAL_MHZ,transfer);
     vTaskDelay(1);
   }
   return false;

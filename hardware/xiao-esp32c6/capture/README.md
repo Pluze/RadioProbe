@@ -138,3 +138,9 @@ baseband frequency with the negative-Q convention. A missing or repeated
 sample changes the phase by plus or minus 2*pi*f/Fs. Reject weak or
 unstable references. Whole cycles of phase and errors away from the joins
 can go undetected. This diagnostic cannot certify losslessness.
+
+Set the receive center at configure time with `-DRP_TRIAL_MHZ=2120`
+(example, integer MHz). The default stays 2115. Record this setting
+separately because the USB packet carries no frequency metadata.
+For LTE analysis use the signed negative-Q convention and pass the
+actual channel offset in Hz to radioprobe.lte.inspect with rate 16000000.
