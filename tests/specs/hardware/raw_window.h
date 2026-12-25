@@ -33,7 +33,7 @@ inline void check(){
   }
   static U ram[4*bank],source[pairs+128];
   static bool used[4*bank];
-  for(U k=0;k<8;k++)for(U g=0;g<groups;g++){
+  for(U k=0;k<packedVisits;k++)for(U g=0;g<groups;g++){
     U first=block(k,g);
     assert(first>=codeWords && first+5<=4*bank-protectedWords);
     assert(first/bank!=(k%2?1u:2u));
@@ -45,11 +45,11 @@ inline void check(){
     for(auto &v:source) v=seed=1664525u*seed+1013904223u;
     for(auto &v:ram)v=0xdeadbeef;
     Window w{};
-    for(U j=0;j<10;++j){
+    for(U j=0;j<rounds;++j){
       U src=1+j%2,stop=(j+1)*interval+source[j]%95-47;
       for(U i=w.total;i<stop;i++)ram[src*bank+i%ring]=source[i];
       U old=w.total;
-      U owner=j==9?0:3-src;
+      U owner=j+1==rounds?0:3-src;
       for(U fault=0;fault<5;fault++){
         Window bad=w;
         assert(!bad.accept(fault==4?nullptr:ram,(old+(fault==1))%ring,
@@ -58,13 +58,13 @@ inline void check(){
         assert(!bad.accept(ram,old%ring,stop%ring,owner,160080));
         assert(!bad.ready() && bad.visits==j);
       }
-      assert(w.accept(ram,old%ring,stop%ring,j==9?0:3-src,160080));
-      assert(w.ready()==(j==9));
+      assert(w.accept(ram,old%ring,stop%ring,j+1==rounds?0:3-src,160080));
+      assert(w.ready()==(j+1==rounds));
     }
     U index=0;
-    for(U k=0;k<10;k++)for(U t=0;t<w.lengths[k] && index<pairs;t++){
+    for(U k=0;k<rounds;k++)for(U t=0;t<w.lengths[k] && index<pairs;t++){
       U value;
-      if(k>=8)value=ram[(1+k%2)*bank+(w.starts[k]+t)%ring];
+      if(k>=packedVisits)value=ram[(1+k%2)*bank+(w.starts[k]+t)%ring];
       else{
         U q=block(k,t/8)+(t%8)*20/32,r=t*20%32;
         uint64_t v=ram[q];

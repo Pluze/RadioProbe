@@ -94,7 +94,7 @@ def inspect(iq, sample_rate=FS, offset_hz=0):
     if not np.isfinite(offset_hz) or abs(offset_hz)+550000 > sample_rate/2:
         raise ValueError("Channel outside the sampled band")
     x = np.asarray(iq, dtype=np.complex128)
-    if x.ndim != 1 or not 128 <= len(x) <= (32000 if sample_rate==1600000 else 28672 if sample_rate==16000000 else 20000) or not np.all(np.isfinite(x)):
+    if x.ndim != 1 or not 128 <= len(x) <= (32000 if sample_rate==1600000 else 160000 if sample_rate==16000000 else 20000) or not np.all(np.isfinite(x)):
         raise ValueError("Invalid sample count or nonfinite IQ")
     x = x - x.mean()
     if offset_hz:
@@ -167,6 +167,17 @@ def inspect(iq, sample_rate=FS, offset_hz=0):
                 intervals.append(5*periods)
         best["sync_intervals_ms"] = sorted(set(intervals))
         start = (best["sample"]-832-best["sss_subframe"]*1920)%19200
+        # A weak subframe-zero PSS need not preclude decoding the MIB.
+        # Test only the same PCI and CFO at the predicted grid. Never
+        # promote this to a second observed synchronization peak.
+        if best["sss_subframe"] == 5 and best["crs"]["status"] == "consistent":
+            for pos in (best["sample"]-9600, best["sample"]+9600):
+                if pos < 832 or pos+138+3*137+128 > len(x):
+                    continue
+                check = validate(x, pos, best["residual_hz"], best["pci"], 0)
+                if check.get("pbch", {}).get("status") == "crc_ok":
+                    best["verified_mib"] = dict(start_1920k=pos-832, **check)
+                    break
         if intervals and start+19200 <= len(x):
             best["frame_start_1920k"] = start
             # Normal CP, 20 slots of 960 samples. Score each millisecond
