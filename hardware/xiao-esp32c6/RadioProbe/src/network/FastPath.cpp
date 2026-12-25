@@ -137,7 +137,8 @@ const char *fastPath(const Job &job, const uint8_t *ap, int channel) {
     int gateway=gatewayEcho(job.id);
     uint32_t t=millis(), offset=0;
     int ms[2]={-2,-2};
-    if (cancelled!=job.id) pairCheck(job.id,ms,offset);
+    const bool due=job.target.tcpDue(i);
+    if (due && cancelled!=job.id) pairCheck(job.id,ms,offset);
     uint32_t span=millis()-t;
     while (millis()-begin<400 && cancelled!=job.id) delay(2);
     portENTER_CRITICAL(&lock);
@@ -146,18 +147,23 @@ const char *fastPath(const Job &job, const uint8_t *ap, int channel) {
     portEXIT_CRITICAL(&lock);
     if (cancelled==job.id) break;
     if (WiFi.status()!=WL_CONNECTED) {error="link_lost"; break;}
-    if (ms[0]==-2 || ms[1]==-2) {error="socket_unavailable"; break;}
+    if (due && (ms[0]==-2 || ms[1]==-2)) {error="socket_unavailable"; break;}
     char a[16]="null",g[16]="null",fields[720];
     if (sent) snprintf(a,sizeof(a),"%d",arp);
     if (gateway>=-1) snprintf(g,sizeof(g),"%d",gateway);
+    char tcp[144];
+    if (due) snprintf(tcp,sizeof(tcp),
+      "\"tcp1_ms\":%d,\"tcp2_ms\":%d,\"tcp2_offset_ms\":%lu,\"span_ms\":%lu,",
+      ms[0],ms[1],(unsigned long)offset,(unsigned long)span);
+    else strcpy(tcp,"\"tcp_skipped\":true,\"tcp1_ms\":null,\"tcp2_ms\":null,\"tcp2_offset_ms\":null,\"span_ms\":null,");
     snprintf(fields,sizeof(fields),
       "\"seq\":%d,\"t_ms\":%lu,\"channel\":%d,\"rssi_dbm\":%d,"
-      "\"tcp1_ms\":%d,\"tcp2_ms\":%d,\"tcp2_offset_ms\":%lu,\"span_ms\":%lu,"
+      "%s"
       "\"gateway_ms\":%s,\"gateway_lead_ms\":%lu,\"arp_ms\":%s,\"round_ms\":%lu,"
       "\"beacons\":%u,\"dhcp_state\":%d,\"dhcp_tries\":%d,\"lease_age_s\":%lu,\"lease_s\":%lu,"
       "\"mac_changes\":%u,\"virtual_kind\":%d,\"group_arp\":%u,\"gateway_announce\":%u,"
       "\"bpdu\":%u,\"topology_flags\":%u,\"root_changes\":%u",
-      i,(unsigned long)t,channel,rssi,ms[0],ms[1],(unsigned long)offset,(unsigned long)span,
+      i,(unsigned long)t,channel,rssi,tcp,
       g,(unsigned long)(t-begin),a,(unsigned long)(millis()-begin),
       count,lease.state,lease.tries,lease.age,lease.duration,changes,kind,
       prev.arp,prev.announcements,prev.bpdu,prev.topology,prev.rootChanges);

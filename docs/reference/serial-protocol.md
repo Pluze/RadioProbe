@@ -448,6 +448,16 @@ may ignore extra parameters. Example for an authorized open network:
     {"id":29,"op":"wifi.path","ssid_hex":"4c6162","samples":60,"arp_1hz":true}
 
 The CLI accepts `wifi.path --arp-1hz --open-ssid Lab --samples 60`.
+When system.info advertises `path_tcp_every`, add `--tcp-every 10` to
+attempt both TCP targets on sequences 0, 10, 20 and so on. Zero disables
+TCP. The wire field `tcp_every` accepts integers 0 through 60 with
+`arp_1hz` and defaults to 1. Scheduled omissions have `tcp_skipped=true`
+and null TCP times, offset and span. ARP and gateway ICMP remain active.
+Python pathwatch.watch accepts the same keyword and schedules the host
+pair on matching rounds after calibration. Other monitoring processes
+are independent. The summary counts skipped rounds separately and
+reports consecutive ARP timeouts in gateway_segments even without TCP.
+A missed board round or boot change breaks the segment.
 The default limit is 240 samples unless extended as described below. Without this flag timing is unchanged.
 One request per round targets only the assigned on-link gateway. The radio
 matches a downlink ARP reply for this station and AP within 400 ms. No

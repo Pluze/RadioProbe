@@ -50,6 +50,10 @@ class ImageTests(unittest.TestCase):
             table = bytearray(3072)
             table[64:76] = bytes.fromhex("aa50 0010 00000100 00003000")
             (build / "RadioProbe.ino.partitions.bin").write_bytes(table)
+            invalid = Path(folder,"wrong.bin")
+            invalid.write_bytes(bytes(3072))
+            with self.assertRaisesRegex(ValueError,"Unrecognized capture"):
+                upload.upload("port","esptool",invalid)
             backups = Path(folder, "local/backups")
             backups.mkdir(parents=True)
             name = "original-001122334455.bin"

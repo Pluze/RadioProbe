@@ -25,7 +25,10 @@ def main():
     parser.add_argument("--probe-channel", type=int, choices=range(1, 15),
                         help="Only join open matches on this channel with wifi.path or --gateway")
     parser.add_argument("--arp-1hz", action="store_true", help="Probe assigned gateway ARP at 1 Hz")
+    parser.add_argument("--tcp-every", type=int, help="Probe TCP every N rounds (0 disables TCP, 1–60)")
     args = parser.parse_args()
+    if args.tcp_every is not None and (not args.arp_1hz or not 0<=args.tcp_every<=60):
+        parser.error("--tcp-every requires --arp-1hz and 0 through 60")
     if args.arp_1hz and "wifi.path" not in args.operations:
         parser.error("--arp-1hz requires wifi.path")
     if args.probe_channel is not None and not args.gateway and "wifi.path" not in args.operations:
@@ -71,6 +74,10 @@ def main():
                         if info.get("path_arp_hz") != 1:
                             raise RuntimeError("Firmware lacks 1 Hz ARP")
                         params["arp_1hz"] = True
+                        if args.tcp_every not in (None,1):
+                            if info.get("path_tcp_every") is not True:
+                                raise RuntimeError("Firmware lacks TCP scheduling")
+                            params["tcp_every"] = args.tcp_every
                     if op == "wifi.path" and args.probe_channel is not None:
                         params["channel"] = args.probe_channel
                 for frame in board.run(op, **params):

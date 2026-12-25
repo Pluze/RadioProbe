@@ -236,6 +236,36 @@ class ArpContract(unittest.TestCase):
         self.assertEqual(result["arp"]["joint_failure"],dict(reply=0,timeout=3,missing=1))
         self.assertEqual([e["observed_onset"] for e in result["segments"]],[True,False,False])
 
+    def test_sparse_path(self):
+        from radioprobe.pathwatch import watch, summarize
+        class Probe:
+            def run(self, op, **kwargs):
+                if op=="system.info":
+                    yield dict(path_arp_hz=1,path_tcp_every=True,boot=1)
+                    return
+                n = kwargs["tcp_every"]
+                for i in range(6):
+                    skip = not n or bool(i%n)
+                    v = None if skip else -1
+                    yield dict(type="sample",seq=i,round_ms=400,tcp_skipped=skip,
+                               tcp1_ms=v,tcp2_ms=v,arp_ms=-1,gateway_ms=-1)
+        for n,calls,skipped in [(0,0,6),(2,4,3)]:
+            with patch("radioprobe.pathwatch._connect",side_effect=lambda ip,t:(t,-1)) as connect, patch(
+                    "radioprobe.pathwatch.time.monotonic",side_effect=[i+.4 for i in range(6)]):
+                rows = list(watch(Probe(),"41",6,tcp_every=n))
+                self.assertEqual(connect.call_count,calls)
+            for row in rows:
+                row["epoch"]=row["seq"]
+            result = summarize(rows,0)
+            self.assertEqual(result["tcp_skipped"],skipped)
+            self.assertEqual(result["paired"],calls//2)
+            self.assertEqual([e["samples"] for e in result["gateway_segments"]],[6])
+            rows[3]["boot"]=2
+            self.assertEqual(len(summarize(rows,0)["gateway_segments"]),3)
+        for n in [-1,61,True,1.5]:
+            with self.assertRaises(ValueError):
+                list(watch(Probe(),"41",tcp_every=n))
+
     def test_watch_retain_late_host(self):
         from radioprobe.pathwatch import watch
         class Probe:

@@ -7,6 +7,11 @@ struct LinkTarget {
   char ssid[33];
   int samples;
   int channel;
+  int tcpEvery;
+
+  bool tcpDue(int seq) const {
+    return tcpEvery>0 && seq%tcpEvery==0;
+  }
 
   bool parse(const char *hex, int count, bool extended=false) {
     if (!hex || count < 1 || count > (extended ? 86400 : 240)) return false;

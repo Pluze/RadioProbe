@@ -1,3 +1,4 @@
+#include "raw_window.h"
 #include "src/sdr/Frame.h"
 #include "src/sdr/Dual.h"
 #include "src/sdr/IQPair.h"
@@ -11,6 +12,14 @@
 #include <cstring>
 
 int main() {
+  window_test::check();
+  LinkTarget schedule{};
+  for(int interval=0;interval<=60;++interval){
+    schedule.tcpEvery=interval;
+    int sent=0;
+    for(int i=0;i<240;++i)sent+=schedule.tcpDue(i);
+    assert(sent==(interval?(239/interval+1):0));
+  }
   for (unsigned v=0; v<=10230; ++v) {
     uint32_t words[10];
     for (unsigned j=0;j<10;++j) {

@@ -19,17 +19,24 @@ def _connect(target, deadline):
     return start, elapsed
 
 
-def watch(board, ssid_hex, samples=240, *, stop_event=None):
+def watch(board, ssid_hex, samples=240, *, stop_event=None, tcp_every=1):
     """First sample establishes phase. Skip pairing on gaps or excessive skew."""
+    if type(tcp_every) is not int or not 0 <= tcp_every <= 60:
+        raise ValueError("tcp_every must be an integer from 0 to 60")
     info, = board.run("system.info")
     if info.get("path_arp_hz") != 1:
         raise RuntimeError("Firmware lacks 1 Hz ARP")
     if samples > info.get("path_max_samples", 240):
         raise ValueError("Firmware does not support this path duration")
+    extra = {}
+    if tcp_every != 1:
+        if info.get("path_tcp_every") is not True:
+            raise RuntimeError("Firmware lacks TCP scheduling")
+        extra["tcp_every"] = tcp_every
     pending = []
     with ThreadPoolExecutor(2) as pool:
         for frame in board.run("wifi.path", ssid_hex=ssid_hex, samples=samples,
-                               arp_1hz=True, stop_event=stop_event):
+                               arp_1hz=True, stop_event=stop_event, **extra):
             if frame["type"] != "sample":
                 yield frame
                 continue
@@ -38,13 +45,17 @@ def watch(board, ssid_hex, samples=240, *, stop_event=None):
             epoch = time.time() - frame["round_ms"]/1000
             last = pending
             pending = []
-            if frame["seq"]+1 < samples and start+1 > now:
+            skipped = not tcp_every or frame["seq"] % tcp_every != 0
+            if skipped != (frame.get("tcp_skipped") is True):
+                raise RuntimeError("Probe TCP schedule mismatch")
+            if (tcp_every and (frame["seq"]+1) % tcp_every == 0 and
+                    frame["seq"]+1 < samples and start+1 > now):
                 pending = [pool.submit(_connect, ip, start+1)
                            for ip in ("1.1.1.1", "8.8.8.8")]
             host = [f.result() for f in last]
             skew = [round((t-start)*1000) for t, _ in host]
             raw = [v for _, v in host]
-            reason = ("calibration" if not frame["seq"] else
+            reason = ("skipped" if skipped else "calibration" if not frame["seq"] else
                       "missed_deadline" if len(host) != 2 else
                       "skew" if max(map(abs, skew)) > 100 else
                       "unavailable" if None in raw else "paired")
@@ -62,12 +73,30 @@ def summarize(rows, origin, period=309, window=20):
                 for key in ("joint_failure", "joint_success", "mixed")}
     events = []
     previous = None
-    valid = total = 0
+    valid = total = skipped = 0
+    gateway_events = []
+    prior = None
     for row in rows:
         if row.get("type") != "sample":
-            previous = None
+            prior = previous = None
             continue
         total += 1
+        # Gateway evidence remains meaningful even without paired host TCP.
+        if row.get("arp_ms") == -1:
+            if (prior is None or prior["boot"] != row["boot"] or
+                    prior["seq"]+1 != row["seq"] or not 0 < row["epoch"]-prior["epoch"] < 1.5):
+                gateway_events.append(dict(first=row["epoch"], samples=0, echo_timeouts=0))
+            event = gateway_events[-1]
+            event["last"] = row["epoch"]
+            event["samples"] += 1
+            event["echo_timeouts"] += int(row.get("gateway_ms") == -1)
+            prior = row
+        else:
+            prior = None
+        if row.get("tcp_skipped") is True:
+            skipped += 1
+            previous = None
+            continue
         host = row.get("host_ms")
         board = [row["tcp1_ms"], row["tcp2_ms"]]
         if not host or len(host) != 2 or None in host+board:
@@ -100,5 +129,5 @@ def summarize(rows, origin, period=309, window=20):
             e["arp_timeouts"] += int(arp == -1)
             e["echo_timeouts"] += int(row["gateway_ms"] == -1)
         previous = row
-    return dict(total=total, paired=valid, period=period, origin=origin,
+    return dict(total=total, paired=valid, tcp_skipped=skipped, gateway_segments=gateway_events, period=period, origin=origin,
                 window=window, phase=counts, arp=evidence, segments=events)
