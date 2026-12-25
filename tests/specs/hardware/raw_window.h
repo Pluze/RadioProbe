@@ -32,6 +32,14 @@ inline void check(){
     assert(!once(torn,s) && s.returned && torn.magic==0 && torn.inverse==0);
   }
   static U ram[4*bank],source[pairs+128];
+  static bool used[4*bank];
+  for(U k=0;k<8;k++)for(U g=0;g<groups;g++){
+    U first=block(k,g);
+    assert(first>=codeWords && first+5<=4*bank-protectedWords);
+    assert(first/bank!=(k%2?1u:2u));
+    if(first/bank==1 || first/bank==2)assert(first%bank>=ring);
+    for(U i=first;i<first+5;i++){assert(!used[i]);used[i]=true;}
+  }
   U seed=17;
   for(U trial=0;trial<100;++trial){
     for(auto &v:source) v=seed=1664525u*seed+1013904223u;
@@ -67,7 +75,8 @@ inline void check(){
       ++index;
     }
     assert(index==pairs);
-    for(U i=0;i<8192;i++)assert(ram[i]==0xdeadbeef && ram[4*bank-1-i]==0xdeadbeef);
+    for(U i=0;i<codeWords;i++)assert(ram[i]==0xdeadbeef);
+    for(U i=0;i<protectedWords;i++)assert(ram[4*bank-1-i]==0xdeadbeef);
   }
 }
 }

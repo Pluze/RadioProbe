@@ -20,8 +20,8 @@ the current capture, even if the next cursor reading looks normal. A software re
 until a shared retained address is allocated in both images. Never use
 Arduino auto-validation for this transient image.
 
-The freestanding kernel reserves the first 32 KiB for code and excludes
-the top 32 KiB from IQ storage. Two alternating 64 KiB ADC rings are
+The freestanding kernel reserves the first 48 KiB for code and excludes
+the top 20 KiB from IQ storage. Two alternating 64 KiB ADC rings are
 surrounded by packed output regions. Each of the first eight visits is
 packed eight complex samples per five words. The final two arcs stay raw.
 Measured edges, ownership, and timing must be supplied by a separate

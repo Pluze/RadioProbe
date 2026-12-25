@@ -3,15 +3,26 @@ namespace raw10 {
 using U=unsigned;
 static_assert(sizeof(U)==4);
 constexpr U bank=32768, ring=16384, pairs=160000, interval=16008;
-constexpr U groups=2020, local=ring/5;
+constexpr U groups=2013, local=ring/5;
 static_assert(groups*8 >= interval+94);
-static_assert((4*groups-local)*5 <= bank-8192);
+constexpr U codeWords=48*1024/4, protectedWords=20*1024/4;
+constexpr U outerGroups=4*groups-local, firstCapacity=(bank-codeWords)/5;
+static_assert(2*outerGroups <= firstCapacity+(bank-protectedWords)/5);
 static_assert(interval*10-47 >= pairs);
 
 // Only the inactive bank and the two outside regions may be accessed.
+constexpr U beforeBoundary(U src,U g) {
+  if(g<local) return local-g;
+  if(src==1 && g-local<firstCapacity) return firstCapacity-(g-local);
+  return 4*groups-g;
+}
 constexpr U block(U k,U group) {
   U src=1+k%2,g=k/2*groups+group;
-  return g<local ? src*bank+ring+g*5 : (src==1?8192:3*bank)+(g-local)*5;
+  if(g<local) return src*bank+ring+g*5;
+  // Both outer regions are always CPU owned. Spill only whole groups.
+  U outer=(src-1)*outerGroups+g-local;
+  if(outer<firstCapacity) return codeWords+outer*5;
+  return 3*bank+(outer-firstCapacity)*5;
 }
 inline void pack(U *__restrict d,const U *__restrict s,U groups) {
   while(groups--){
@@ -47,7 +58,8 @@ struct Window {
         U count=(ring-at)/8;
         if(count>(n-t)/8) count=(n-t)/8;
         U slot=k/2*groups+g;
-        if(slot<local && count>local-slot) count=local-slot;
+        U room=beforeBoundary(src,slot);
+        if(count>room) count=room;
         if(count){
           pack(ram+block(k,g),p+at,count);
           t+=8*count;
