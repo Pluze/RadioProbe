@@ -5,6 +5,8 @@
 #include "src/sdr/Frame.h"
 bool dualMemory();
 #include <esp_app_desc.h>
+#include "src/sdr/Resident.h"
+bool sensorBusy();
 #include <driver/usb_serial_jtag.h>
 
 QueueHandle_t jobs;
@@ -62,6 +64,24 @@ static void dispatch(char *line) {
       (unsigned long)ESP.getMinFreeHeap(), (unsigned long)ESP.getMaxAllocHeap(),
       (unsigned long)millis(), die, (int)esp_reset_reason());
     emit(id, "result", fields);
+#ifdef RP_IQ10_DIGEST
+  } else if (!strcmp(cmd,"sdr.trial")) {
+    auto confirm=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root,"confirm"));
+    auto session=cJSON_GetObjectItemCaseSensitive(root,"boot");
+    if(active.load() || sensorBusy() || !confirm || strcmp(confirm,"one-shot") ||
+       !cJSON_IsNumber(session) || session->valuedouble!=boot){
+      emit(id,"error","\"code\":\"trial_busy_or_stale\"");
+    } else {
+      const auto *trial=qualifiedTrial();
+      if(!trial || esp_ota_set_boot_partition(trial)!=ESP_OK){
+        emit(id,"error","\"code\":\"trial_unavailable\"");
+      } else {
+        emit(id,"result","\"restarting\":true,\"mhz\":" RP_TEXT(RP_IQ10_CENTER));
+        delay(150);
+        esp_restart();
+      }
+    }
+#endif
   } else if (!strcmp(cmd, "sdr.freeze")) {
     auto target = cJSON_GetObjectItemCaseSensitive(root,"job_id");
     xSemaphoreTake(output, portMAX_DELAY);

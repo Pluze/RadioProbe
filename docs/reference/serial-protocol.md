@@ -556,3 +556,17 @@ bins and 0.98 normalized coherence, away from DC, clipping and band edges.
 Center tone sets the digital mixer and analyzes a copy; stored IQ and tuner
 settings remain unchanged. No LTE waveform, reference cell or S31-specific
 DMA engine is required.
+
+### Optional resident capture trial
+
+Only provisioned builds accept the control request
+`{"id":3,"op":"sdr.trial","boot":123,"confirm":"one-shot"}`.
+Use the current system.info boot identifier. This operation cannot run
+with a job, advertisement or peripheral connection. Ordinary builds
+reject it. A result with restarting=true and mhz acknowledges a pending
+one-shot reboot. It does not prove capture. The client sends the four
+ASCII bytes IQ10 during the trial's short receive window and validates
+the length-prefixed visits and CRC described in the capture README.
+The primary returns by watchdog rollback. Verify a new boot with the
+same primary ELF digest before accepting the packet. Never reissue the
+reboot request on timeout. Each trial updates OTA metadata in flash.

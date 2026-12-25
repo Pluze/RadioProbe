@@ -87,12 +87,26 @@ class Lab(BaseHTTPRequestHandler):
         try:
             receiver = self.server.receiver
             size = int(self.headers.get("Content-Length",0))
-            if not 0<size<=(270336 if self.path in ("/lte","/replay") else 160000):
+            if not 0<size<=(401000 if self.path=="/iq10-file" else 270336 if self.path in ("/lte","/replay") else 160000):
                 raise ValueError("Invalid request length")
             self.connection.settimeout(3)
             raw = self.rfile.read(size)
             if len(raw) != size:
                 raise ValueError("Incomplete request")
+            if self.path in ("/iq10", "/iq10-file"):
+                from .iq10 import analyze
+                offset = float(self.headers.get("X-Offset-Hz","0"))
+                if not np.isfinite(offset) or abs(offset)>7450000:
+                    raise ValueError("Offset outside capture")
+                center = None
+                if self.path=="/iq10":
+                    if not studio or raw!=b"one-shot":
+                        raise ValueError("Explicit Studio capture required")
+                    raw,center = transact(studio,"sdr.trial",())
+                result = analyze(raw,offset)
+                if center is not None:
+                    result.update(mhz=center,archive=b64encode(raw).decode())
+                return self.reply(result)
             if self.path in ("/lte","/lte-file","/lte-demo"):
                 from .lte import inspect, example
                 if self.path == "/lte-demo":

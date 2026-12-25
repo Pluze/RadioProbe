@@ -189,6 +189,9 @@ function render(){
         const first=d.levels[0]?.minute,last=d.levels.at(-1)?.minute;
         plot("trace",d.levels,"rssi",-110,-20,first,last);
         put("span",first?"dBm · "+date(first*60)+" – "+clock(last*60):"No samples in the last day");
+        if(d.stability?.median_step_db!=null)
+            $("stats").append(pair("Median minute change",d.stability.median_step_db+
+                " dB · "+d.stability.adjacent_minutes+" adjacent pairs"));
         hours(d.levels,d.now);
         $("pattern").replaceChildren();
         if(a)$("pattern").append(node("h3",a.title),node("small","LAST 7 DAYS"),

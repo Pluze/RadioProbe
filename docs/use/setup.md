@@ -225,3 +225,32 @@ identify a person or support medical decisions.
 If no matching CSI arrives, check that the selected AP is transmitting
 compatible Wi-Fi frames. Try a busier dedicated link or reposition it.
 Ordinary background surveys never start this operation.
+
+## Review network and sensing quality
+
+In Wi-Fi checks, open a local pathwatch JSONL recording under Network
+timeline. Review the latest 100 observed events. ARP runs continue across
+skipped TCP checks. A reboot, missing round or long timing gap splits a
+run. A host-only entry requires both host TCP attempts to fail and both
+probe attempts to succeed. The page reads the file locally.
+
+CSI results show usable samples across six equal time intervals. Sparse
+intervals indicate limited evidence. In the radar detail view, the median
+signal change uses adjacent minute buckets only. Missing minutes never
+contribute a change.
+
+## Full-rate capture and LTE replay
+
+Open /play in Web Studio, enable DSP and find Full-rate IQ10 in the LTE
+section. Replay accepts a raw .iq10 packet without using USB. Supply
+channel minus receiver center in kHz. For example, enter -5000 for a
+2115 MHz channel with a 2120 MHz center. Record the center separately
+when saving. The packet has no frequency metadata. A single sync peak
+and a verified broadcast CRC are different observations.
+
+Live capture requires an idle, prequalified dual-slot C6. Stop other
+serial clients first. Restart & capture once pauses Bluetooth and
+monitoring during a watchdog-backed trial. The same primary must return
+on a new boot. Do not retry automatically if recovery is unverified.
+No application image is uploaded by Studio. Each capture writes boot
+selection metadata. Ordinary single-slot builds support replay only.

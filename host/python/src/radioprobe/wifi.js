@@ -27,7 +27,7 @@ function controls() {
     byId("sense").disabled = busy || !byId("link").value;
     byId("save").disabled = busy || !report;
 }
-function measurements(title, headings, rows) {
+function measurements(title, headings, rows, target="rows") {
     const table = document.createElement("table");
     table.createCaption().textContent = title;
     const head = table.createTHead().insertRow();
@@ -42,7 +42,7 @@ function measurements(title, headings, rows) {
         const row = body.insertRow();
         for (const value of values) row.insertCell().textContent = value ?? "—";
     }
-    byId("rows").append(table);
+    byId(target).append(table);
 }
 function show(result) {
     const counts = result.summary.counts;
@@ -106,6 +106,8 @@ function showSense(s) {
         s.frames+" accepted frames · "+s.rejected+" excluded · "+(s.duration_ms/1000).toFixed(1)+" s",
         "Longest sampling gap · "+s.max_gap_ms+" ms"
     ];
+    if (s.coverage_by_sixth) lines.push("Usable samples in six equal time intervals · "+
+        s.coverage_by_sixth.join(" / "));
     if (s.tested_groups) lines.push("Peak agreement · "+s.supporting_groups+" of "+s.tested_groups+" groups");
     if (s.half_rates) lines.push("First and second half · "+s.half_rates.join(" / ")+" cycles/min");
     if (s.motion_intervals?.length) {
@@ -198,3 +200,54 @@ byId("save").onclick = ()=>{
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
+
+// Keep the local file out of the USB request and report export.
+async function replayPath(file) {
+    const stats=byId("pathStats"), target=byId("pathEvents");
+    target.replaceChildren();
+    if(!file)return;
+    byId("pathLog").disabled=true;
+    try {
+        if(file.size>64*1024*1024)throw Error("Choose a file up to 64 MiB.");
+        let total=0, skipped=0, missing=0, previous=null, run=null;
+        const events=[];
+        for(const line of (await file.text()).split("\n")){
+            if(!line.trim())continue;
+            const r=JSON.parse(line);
+            if(r?.type!=="sample"){previous=null;run=null;continue;}
+            if(![r.seq,r.boot].every(Number.isInteger)||!Number.isFinite(r.epoch)||
+                !Number.isFinite(new Date(r.epoch*1000).getTime())||!("arp_ms" in r))
+                throw Error("Expected pathwatch JSONL with timestamps.");
+            total++;
+            const pair=r.host_ms;
+            const usable=Array.isArray(pair)&&pair.length===2&&pair.every(Number.isFinite);
+            if(r.tcp_skipped===true)skipped++;
+            else if(!usable)missing++;
+            let kind=null;
+            if(r.arp_ms===-1)kind="Gateway ARP timeout";
+            else if(r.tcp_skipped!==true&&usable&&pair.every(v=>v===-1)&&
+                [r.tcp1_ms,r.tcp2_ms].every(v=>Number.isFinite(v)&&v>=0))
+                kind="Host TCP failed · probe reached both";
+            const continuous=previous&&previous.boot===r.boot&&previous.seq+1===r.seq&&
+                r.epoch>previous.epoch&&r.epoch-previous.epoch<1.5;
+            if(!kind)run=null;
+            else {
+                if(!continuous||run?.kind!==kind){
+                    run={kind,time:new Date(r.epoch*1000).toLocaleString(),n:0,echo:0};
+                    events.push(run);
+                }
+                run.n++;
+                if(r.gateway_ms===-1)run.echo++;
+            }
+            previous=r;
+        }
+        if(!total)throw Error("No path samples found.");
+        stats.textContent=total+" rounds · "+skipped+" scheduled TCP skips · "+missing+
+            " unpaired · "+events.length+(events.length===1?" event":" events")+" · latest 100 shown";
+        if(events.length)measurements("Observed events",["Local start","Observation","Rounds","ICMP timeouts"],
+            events.slice(-100).reverse().map(e=>[e.time,e.kind,e.n,e.echo]),"pathEvents");
+    } catch(e) {
+        stats.textContent=e instanceof SyntaxError?"Invalid JSONL. Check for a partial line.":e.message;
+    } finally {byId("pathLog").disabled=false;}
+}
+byId("pathLog").onchange=e=>replayPath(e.target.files[0]);

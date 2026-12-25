@@ -7,7 +7,8 @@
 #include <mbedtls/sha256.h>
 
 
-static bool advertising;
+static std::atomic<bool> advertising{false};
+bool sensorBusy(){ return advertising.load() || demoConnected(); }
 
 static bool sensor(bool enable) {
   if (enable == advertising) return true;

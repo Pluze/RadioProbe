@@ -87,6 +87,15 @@
 <button id="lteDemo">Synthetic test · PCI 137</button>
 </div>
 <p>External baseband: complex float32 LE, interleaved I,Q, centered, up to 20,000 pairs. Use 10 ms for two opportunities. No transmissions or radio jobs.</p>
+<h3>Full-rate IQ10 · 10 ms</h3>
+<p>16 MS/s · 10 bits per lane. Capture temporarily restarts an idle, provisioned probe. Allow 20 seconds for automatic return. Replay works without USB.</p>
+<div class="row">
+<label>LTE offset · kHz<input id="shotOffset" type="number" min="-7450" max="7450" value="0"></label>
+<button id="shotCapture" disabled>Restart &amp; capture once</button>
+<label>Replay IQ10<input type="file" id="shotFile" accept=".iq10"></label>
+<button id="shotSave" disabled>Save IQ10</button>
+</div>
+<output id="shotResult" aria-live="polite">For a 2115 MHz channel with a 2120 MHz receiver, enter -5000 kHz.</output>
 <output id="lteResult" aria-live="polite">Ready</output>
 </div>
 <div id="structure">

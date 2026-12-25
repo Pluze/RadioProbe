@@ -19,6 +19,14 @@ class PresenceTests(unittest.TestCase):
         self.t = int(time.time())-180
         self.row = dict(tag="abcdef012345", peaks_dbm=[-80, None, -50, -60, None, None, None, None])
 
+    def test_stability_does_not_bridge_absence(self):
+        with self.db.db() as db:
+            db.executemany("INSERT INTO levels VALUES(?,?,?,1)",
+                           [("test",1,-80),("test",2,-77),("test",30,-40)])
+        self.assertEqual(self.db.snapshot("test")["stability"],
+                         dict(adjacent_minutes=1,median_step_db=3))
+        self.assertIsNone(self.db.snapshot()["stability"]["median_step_db"])
+
     def test_hourly_sampling_excludes_old_scans_and_preserves_gaps(self):
         self.db.scan(self.t-4000, 1, [])
         for seconds, lossy in [(0, 0), (10, 3), (60, 0), (95, 0), (167, 1)]:

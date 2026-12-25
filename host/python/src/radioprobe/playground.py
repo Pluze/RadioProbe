@@ -75,8 +75,18 @@ def transact(studio, operation, options):
         studio.radio = operation
         studio.cancel_radio.clear()
     try:
+        if operation=="sdr.trial":
+            import subprocess, sys
+            if sys.platform=="darwin" and studio.port.startswith("/dev/cu."):
+                busy = subprocess.run(["/usr/sbin/lsof","-t",studio.port,
+                    studio.port.replace("/cu.","/tty.")],capture_output=True,timeout=3)
+                if busy.stdout or busy.stderr or busy.returncode!=1:
+                    raise ValueError("USB port busy. Leave monitoring active or release the port first.")
         with Device(studio.port) as board:
             info, = board.run("system.info")
+            if operation=="sdr.trial":
+                from .iq10 import capture
+                return capture(board,info)
             if operation!="system.info" and operation not in info["capabilities"]:
                 raise ValueError("Firmware lacks "+operation)
             if operation=="sdr.stream":

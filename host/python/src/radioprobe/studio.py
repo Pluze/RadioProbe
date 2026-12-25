@@ -40,7 +40,7 @@ class Handler(Lab):
         studio = self.server.studio
         monitor = studio.monitor
         url = urlsplit(self.path)
-        if self.command=="POST" and url.path in ("/lte","/lte-file","/lte-demo","/stream","/burst","/burst-stop","/freeze","/capture","/release","/replay","/board"):
+        if self.command=="POST" and url.path in ("/iq10","/iq10-file","/lte","/lte-file","/lte-demo","/stream","/burst","/burst-stop","/freeze","/capture","/release","/replay","/board"):
             return Lab.do_POST(self)
         if self.command == "GET":
             if url.path in ("/mode","/sdr.js","/sdr.css"):
