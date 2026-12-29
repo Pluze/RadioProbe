@@ -75,7 +75,8 @@ def transact(studio, operation, options):
         studio.radio = operation
         studio.cancel_radio.clear()
     try:
-        if operation=="sdr.trial":
+        from .radiolease import managed
+        if operation=="sdr.trial" and not managed(studio.port):
             import subprocess, sys
             if sys.platform=="darwin" and studio.port.startswith("/dev/cu."):
                 busy = subprocess.run(["/usr/sbin/lsof","-t",studio.port,

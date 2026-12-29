@@ -213,13 +213,16 @@ def alert_text(count, at, items):
             f"{local_time(at)} \u5df2\u8fde\u7eed\u4e09\u6b21\u6536\u5230\u3002\n\u5982\u679c\u521a\u6253\u5f00\u4e86\u84dd\u7259\u8bbe\u5907\uff0c\u53ef\u4ee5\u5728\u96f7\u8fbe\u4e2d\u6838\u5bf9\u5e76\u6807\u8bb0\u3002")
 
 
-def send(keyfile, title, body):
+def send(keyfile, title, body, *, group="RadioProbe", level=None):
     if keyfile.is_symlink() or keyfile.stat().st_mode & 0o077:
         raise ValueError("Private key file required")
     key = keyfile.read_text().strip()
     if not re.fullmatch("[A-Za-z0-9_-]{8,128}", key):
         raise ValueError("Invalid Bark configuration")
-    payload = json.dumps(dict(device_key=key, title=title, body=body, group="RadioProbe"))
+    fields = dict(device_key=key, title=title, body=body, group=group)
+    if level:
+        fields["level"] = level
+    payload = json.dumps(fields)
     client = HTTPSConnection("api.day.app", timeout=8)
     try:
         client.request("POST", "/push", payload, {"Content-Type":"application/json"})

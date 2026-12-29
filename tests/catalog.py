@@ -14,6 +14,7 @@ CONTRACTS = {
     "governance/test_hygiene.py": ("source", "headless"),
     "governance/test_manuals.py": ("documentation", "headless"),
     "governance/test_selection.py": ("selection", "headless"),
+    "host/python/test_netwatch.py": ("network-monitor", "headless"),
     "host/python/test_tools.py": ("web-tools", "headless"),
     "host/python/test_studio.py": ("recording", "headless"),
     "host/python/test_presence.py": ("presence", "headless"),

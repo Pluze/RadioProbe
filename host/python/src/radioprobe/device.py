@@ -13,7 +13,17 @@ _SAMPLE_COUNTS = {
 
 
 class Device:
-    def __init__(self, port):
+    def __init__(self, port, *, background=False):
+        from .radiolease import ownership
+        self._lease = ownership(port,background)
+        self._lease.__enter__()
+        try:
+            self._open(port)
+        except BaseException:
+            self.close()
+            raise
+
+    def _open(self, port):
         self.stream = serial.Serial(port, 115200, timeout=0.25, write_timeout=2)
         # Allow native USB CDC to settle after opening before the first write.
         time.sleep(0.25)
@@ -25,7 +35,17 @@ class Device:
         return self
 
     def __exit__(self, *exc):
-        self.stream.close()
+        self.close()
+
+    def close(self):
+        try:
+            if hasattr(self,"stream"):
+                self.stream.close()
+        finally:
+            lease = getattr(self,"_lease",None)
+            if lease is not None:
+                self._lease = None
+                lease.__exit__(None,None,None)
 
     def send(self, op, **params):
         request_id = self.next_id

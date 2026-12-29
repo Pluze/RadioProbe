@@ -254,3 +254,49 @@ monitoring during a watchdog-backed trial. The same primary must return
 on a new boot. Do not retry automatically if recovery is unverified.
 No application image is uploaded by Studio. Each capture writes boot
 selection metadata. Ordinary single-slot builds support replay only.
+
+## Network monitoring on macOS
+
+Open **Network** in Studio. The dashboard reads local summaries, refreshes
+every 30 seconds and distinguishes skipped tests from failed requests.
+Time ranges cover up to 14 days. Losing a probe does not stop host checks.
+ARP timeouts alone cannot identify a switch or a gateway fault.
+
+Set RP_NETWORK_HOME to the same private directory for Studio and all
+workers (default `artifacts/network` in a checkout). Use mode 700 and
+a mode 600 config.json. Do not put this directory in source control.
+Configure these fields locally.
+
+- `interface` is the host network interface, `service` the scutil service.
+  Public host checks require a connected service and a tunnel default
+  path to the test address. Local ping continues independently.
+- Optional router checks require `gateway`, the UPnP description path
+  `prefix` and `pin` (SHA-256 hex of the first UDN in rootDesc.xml).
+  This checks identity for accidental changes, without authenticating HTTP.
+- For the optional probe use `port`, USB `serial` and `ssid_hex` for
+  an authorized open test network. The board joins that network directly.
+  Paired TCP checks run from the host every five seconds independently
+  of the host sampler. Disable auto-resume to keep the port free.
+- `key` is the path to a private Bark key file. Set `group` if needed.
+  Create an empty file named `armed` only after retiring previous senders.
+  Muting pauses delivery and retains queued notifications.
+
+Run each worker under a separate user service with the same environment
+and interpreter as Studio. Use a single instance per role.
+
+    python -m radioprobe.netwatch host
+    python -m radioprobe.netwatch probe
+    python -m radioprobe.netwatch alerts
+
+The default policy reports simultaneous HTTP and public ping failure
+and recovery. A trusted private Python file passed with `--policy` may
+supply tick(rows, router, state, now, load_report) for custom scheduling.
+This executes local code. Never use an untrusted policy.
+
+For migration, call radioprobe.netstore.ingest(db, name, path) with a
+connection from database(root) and a stable relative archive name per file.
+Dated CSV and router TSV records and arp-live.jsonl samples are indexed.
+Other files are retained as exact compressed bytes. Repeat after stopping
+the old writer, retain the original backups and transfer compatible alert
+state to alerts.json before arming. The database grows with use. Keep free
+disk space available and use SQLite backup for live copies.
