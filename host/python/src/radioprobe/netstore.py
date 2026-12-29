@@ -45,7 +45,12 @@ def parse(name, raw):
         for i,row in enumerate(csv.DictReader(io.StringIO(raw.decode()),delimiter="," if match[2]=="csv" else "\t")):
             if None in row or None in row.values():
                 continue
-            yield kind,dt.datetime.fromisoformat(row["local_time"]).timestamp(),name,i,json.dumps(row)
+            stamp = row["local_time"]
+            if stamp.endswith("Z"):
+                stamp = stamp[:-1]+"+00:00"
+            elif re.search(r"[+-][0-9]{4}$", stamp):
+                stamp = stamp[:-2]+":"+stamp[-2:]
+            yield kind,dt.datetime.fromisoformat(stamp).timestamp(),name,i,json.dumps(row)
     elif leaf.endswith(".jsonl"):
         for i,line in enumerate(raw.splitlines()):
             try:

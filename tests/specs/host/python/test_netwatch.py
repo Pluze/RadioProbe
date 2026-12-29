@@ -22,7 +22,7 @@ class NetworkTest(unittest.TestCase):
         p.write_text("local_time,curl_exit,http\n2020-01-01T00:00:00Z,,\n")
         store.ingest(self.db,p.name,p)
         with p.open("a") as f:
-            f.write("2020-01-01T00:00:30Z,28,000\n")
+            f.write("2020-01-01T01:00:30+0100,28,000\n")
         for _ in range(2):
             store.ingest(self.db,p.name,p)
         d = store.snapshot(self.db,1,1577836860)
