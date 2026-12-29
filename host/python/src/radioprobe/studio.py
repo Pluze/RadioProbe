@@ -43,6 +43,18 @@ class Handler(Lab):
         if self.command=="POST" and url.path in ("/iq10","/iq10-file","/lte","/lte-file","/lte-demo","/stream","/burst","/burst-stop","/freeze","/capture","/release","/replay","/board"):
             return Lab.do_POST(self)
         if self.command == "GET":
+            if url.path in ("/network","/network.css","/network.js"):
+                page = ASSETS / ("network.html" if url.path=="/network" else url.path[1:])
+                return self.reply(page.read_bytes(),mime=mimetypes.guess_type(page.name)[0])
+            if url.path=="/network/data":
+                from contextlib import closing
+                from . import netstore, netwatch
+                root=netwatch.home()
+                if not (root/"network.db").is_file():
+                    return self.reply(dict(installed=False))
+                with closing(netstore.database(root)) as db:
+                    report=netstore.snapshot(db,int(parse_qs(url.query).get("hours",["24"])[0]))
+                return self.reply(dict(installed=True,settings=netwatch.settings(root),**report))
             if url.path in ("/mode","/sdr.js","/sdr.css"):
                 return Lab.do_GET(self)
             if url.path=="/play" or (url.path=="/" and self.server.is_lab):
@@ -88,6 +100,13 @@ class Handler(Lab):
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError("Expected a JSON object")
+            if url.path=="/network/options":
+                from . import netwatch
+                root=netwatch.home()
+                if not (root/"config.json").is_file():
+                    raise ValueError("Network monitor not configured")
+                netwatch.set_options(root,data)
+                return self.reply(dict(ok=True))
             if url.path == "/tools":
                 return self.reply(measure(studio, data))
             if url.path == "/wifi":

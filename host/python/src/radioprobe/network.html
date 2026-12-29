@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network · RadioProbe</title><link rel="stylesheet" href="/network.css"><script defer src="/network.js"></script></head>
+<body><header><a href="/studio">← RadioProbe Studio</a><span id="sync">Loading</span></header>
+<main><div class="row"><h1>Network health</h1><select id="hours" aria-label="Time range">
+<option value="1">Last hour</option><option value="6">6 hours</option><option value="24" selected>24 hours</option>
+<option value="48">48 hours</option><option value="168">7 days</option><option value="336">14 days</option></select></div>
+<div id="workers"></div><section><h2 id="total">HTTP failures</h2>
+<p>Failed checks by time · taller bars mean more failures · grey marks indicate no checks</p>
+<div id="chart"></div><div class="row"><span id="start"></span><span>Now</span></div>
+<p id="detail"></p></section>
+<form hidden><label><input type="checkbox" id="probe"> ESP32 auto-resume</label>
+<label><input type="checkbox" id="alerts"> Bark delivery</label>
+<label>Host interval <select id="interval"><option>30</option><option>60</option><option>120</option></select> s</label>
+<button>Apply</button><output id="result"></output></form>
+<section><h2>Latest failed checks</h2><p>Loss is shown as a percentage. Missing readings appear as a dash.</p>
+<table><thead><tr><th>Local time</th><th>LAN loss</th><th>Internet loss</th><th>Router DNS (ms)</th></tr></thead><tbody></tbody></table></section></main></body></html>
